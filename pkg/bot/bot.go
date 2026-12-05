@@ -666,6 +666,13 @@ func (b *Bot) syncBotConfigFromServer(ctx context.Context) {
 	} else {
 		_ = b.db.SetSetting("menu_options", "")
 	}
+	if cfg.MessageTemplates != nil {
+		if raw, tErr := json.Marshal(cfg.MessageTemplates); tErr == nil {
+			_ = b.db.SetSetting("message_templates", string(raw))
+		}
+	} else {
+		_ = b.db.SetSetting("message_templates", "")
+	}
 	if cfg.TrialEnabled {
 		_ = b.db.SetSetting("trial_enabled", "on")
 	} else {
@@ -889,6 +896,92 @@ func BuildSubscriptionDetailText(database *db.DB, item *backend.SubscriptionItem
 		escapeMarkdown(expStr),
 		subLink,
 	)
+}
+
+func BuildSubscriptionDetailTextWithBot(bot *Bot, item *backend.SubscriptionItem, subLink string, lang string) string {
+	if bot != nil {
+		if custom := bot.getMessageTemplate("sub_detail"); custom != "" {
+			usedTraffic := item.Upload + item.Download
+			remTraffic := item.Traffic - usedTraffic
+			if remTraffic < 0 {
+				remTraffic = 0
+			}
+			planType := strings.TrimSpace(item.Subscribe.Name)
+			if planType == "" {
+				planType = "—"
+			}
+			var devicesStr string
+			if item.Subscribe.DeviceLimit > 0 {
+				devicesStr = fmt.Sprintf("%d از %d متصل", item.OnlineCount, item.Subscribe.DeviceLimit)
+			} else {
+				devicesStr = fmt.Sprintf("%d متصل (بدون محدودیت)", item.OnlineCount)
+			}
+			startDateStr := "—"
+			if item.StartTime > 0 {
+				startDateStr = time.Unix(item.StartTime/1000, 0).Format("2006-01-02")
+			}
+			expStr := "بدون انقضا"
+			if item.ExpireTime > 0 {
+				expDateStr := time.Unix(item.ExpireTime/1000, 0).Format("2006-01-02")
+				nowMs := time.Now().UnixMilli()
+				daysRem := int(math.Ceil(float64(item.ExpireTime-nowMs) / float64(86400*1000)))
+				if daysRem > 0 {
+					expStr = fmt.Sprintf("%s (%d روز مانده)", expDateStr, daysRem)
+				} else {
+					expStr = fmt.Sprintf("%s (منقضی شده)", expDateStr)
+				}
+			}
+			return renderMessageTemplate(custom, map[string]string{
+				"name":        escapeMarkdown(item.GetName()),
+				"plan":        escapeMarkdown(planType),
+				"devices":     escapeMarkdown(devicesStr),
+				"start_date":  escapeMarkdown(startDateStr),
+				"total":       escapeMarkdown(FormatTraffic(item.Traffic)),
+				"used":        escapeMarkdown(FormatTraffic(usedTraffic)),
+				"remaining":   escapeMarkdown(FormatTraffic(remTraffic)),
+				"progress":    escapeMarkdown(FormatProgressBar(usedTraffic, item.Traffic)),
+				"expire_date": escapeMarkdown(expStr),
+				"sub_link":    subLink,
+			})
+		}
+	}
+	return BuildSubscriptionDetailText(func() *db.DB {
+		if bot != nil {
+			return bot.db
+		}
+		return nil
+	}(), item, subLink, lang)
+}
+
+func (b *Bot) getMessageTemplate(key string) string {
+	if b.db == nil {
+		return ""
+	}
+	raw, _ := b.db.GetSetting("message_templates")
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var tmpls map[string]string
+	if err := json.Unmarshal([]byte(raw), &tmpls); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(tmpls[key])
+}
+
+func (b *Bot) renderSectionMessage(key string, fallback string, vars map[string]string) string {
+	tmpl := b.getMessageTemplate(key)
+	if tmpl == "" {
+		return fallback
+	}
+	return renderMessageTemplate(tmpl, vars)
+}
+
+func renderMessageTemplate(tmpl string, vars map[string]string) string {
+	out := tmpl
+	for k, v := range vars {
+		out = strings.ReplaceAll(out, "{"+k+"}", v)
+	}
+	return out
 }
 
 func (b *Bot) isTrialEnabled() bool {

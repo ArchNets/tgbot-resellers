@@ -577,7 +577,12 @@ func (b *Bot) handleAccountInfo(chatID int64) {
 
 	rate := b.rateMgr.GetRate(ctx, b.client)
 	formattedBalance := FormatUserBalance(getUserBalance(resp), rate)
-	text := fmt.Sprintf(MsgAccountInfo, chatID, resp.UserID, formattedBalance)
+	defaultText := fmt.Sprintf(MsgAccountInfo, chatID, resp.UserID, formattedBalance)
+	text := b.renderSectionMessage("account_info", defaultText, map[string]string{
+		"telegram_id": fmt.Sprintf("%d", chatID),
+		"user_id":     fmt.Sprintf("%d", resp.UserID),
+		"balance":     formattedBalance,
+	})
 	reply := tgbotapi.NewMessage(chatID, text)
 	reply.ParseMode = tgbotapi.ModeMarkdown
 	reply.ReplyMarkup = AccountActionsKeyboard()
@@ -605,7 +610,13 @@ func (b *Bot) handleTopUp(chatID int64, from *tgbotapi.User) {
 			return
 		}
 
-		text := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
+		defaultText := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
+		text := b.renderSectionMessage("topup_card", defaultText, map[string]string{
+			"card_number":  card.CardNumber,
+			"card_owner":   card.CardOwner,
+			"bank_name":    card.BankName,
+			"instructions": card.Instructions,
+		})
 		reply := tgbotapi.NewMessage(chatID, text)
 		reply.ParseMode = tgbotapi.ModeMarkdown
 		reply.ReplyMarkup = BackKeyboard()
@@ -619,7 +630,13 @@ func (b *Bot) handleTopUp(chatID int64, from *tgbotapi.User) {
 		if m.Platform == "CardToCard" {
 			card, err := b.client.GetPaymentCard(ctx, b.cfg.BotID)
 			if err == nil && card != nil && card.Enabled && strings.TrimSpace(card.CardNumber) != "" {
-				text := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
+				defaultText := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
+				text := b.renderSectionMessage("topup_card", defaultText, map[string]string{
+					"card_number":  card.CardNumber,
+					"card_owner":   card.CardOwner,
+					"bank_name":    card.BankName,
+					"instructions": card.Instructions,
+				})
 				reply := tgbotapi.NewMessage(chatID, text)
 				reply.ParseMode = tgbotapi.ModeMarkdown
 				reply.ReplyMarkup = BackKeyboard()
@@ -713,8 +730,13 @@ func (b *Bot) executeTrialClaim(chatID int64, u *db.User, isAdmin bool, phoneHas
 	subLink := b.getSubscribeLink(resp.Token)
 	statusURL := b.getSubStatusPageURL(resp.Token)
 	expStr := time.UnixMilli(resp.ExpireTime).Format("2006-01-02 15:04")
-	txt := fmt.Sprintf("🎁 *اشتراک تست رایگان شما فعال شد!*\n\n• حجم: *%s*\n• انقضا: *%s*\n\nلینک اتصال:\n```\n%s\n```",
+	defaultTxt := fmt.Sprintf("🎁 *اشتراک تست رایگان شما فعال شد!*\n\n• حجم: *%s*\n• انقضا: *%s*\n\nلینک اتصال:\n```\n%s\n```",
 		FormatTraffic(resp.Traffic), expStr, subLink)
+	txt := b.renderSectionMessage("trial_success", defaultTxt, map[string]string{
+		"traffic":     FormatTraffic(resp.Traffic),
+		"expire_date": expStr,
+		"sub_link":    subLink,
+	})
 	kb := SubscriptionDetailKeyboardWithActions(resp.UserSubscribeID, false, false, 1, statusURL, subLink)
 
 	menuReset := tgbotapi.NewMessage(chatID, "✅ سرویس تست با موفقیت ساخته شد:")
@@ -787,7 +809,10 @@ func (b *Bot) checkChannelGate(chatID int64) bool {
 		if u != nil {
 			userObj = &tgbotapi.User{ID: chatID}
 		}
-		msgText := Tr(getLang(userObj), "channel_gate_required", requiredChannel)
+		defaultMsg := Tr(getLang(userObj), "channel_gate_required", requiredChannel)
+		msgText := b.renderSectionMessage("channel_gate", defaultMsg, map[string]string{
+			"channel": requiredChannel,
+		})
 		reply := tgbotapi.NewMessage(chatID, msgText)
 		reply.ParseMode = tgbotapi.ModeMarkdown
 		reply.ReplyMarkup = ChannelGateInlineKeyboard(requiredChannel)
@@ -951,7 +976,9 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 
 		b.session.Clear(chatID)
 
-		successMsg := tgbotapi.NewMessage(chatID, MsgPurchaseSuccess)
+		successMsg := tgbotapi.NewMessage(chatID, b.renderSectionMessage("purchase_success", MsgPurchaseSuccess, map[string]string{
+			"plan_name": escapeMarkdown(sess.PurchasingPlanName),
+		}))
 		successMsg.ParseMode = tgbotapi.ModeMarkdown
 		successMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 		b.api.Send(successMsg)
@@ -995,7 +1022,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 
 		subLink := b.getSubscribeLink(targetItem.Token)
 		statusURL := b.getSubStatusPageURL(targetItem.Token)
-		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(msg.From))
+		text := BuildSubscriptionDetailTextWithBot(b, targetItem, subLink, getLang(msg.From))
 
 		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1, statusURL, subLink))
 
@@ -1046,7 +1073,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 					ps := analyzeDownloadNodes(nodes)
 					subLink := b.getSubscribeLink(item.Token)
 					statusURL := b.getSubStatusPageURL(item.Token)
-					text := BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(msg.From))
+					text := BuildSubscriptionDetailTextWithBot(b, &subs.List[i], subLink, getLang(msg.From))
 					kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
 					b.sendSubscriptionMessage(chatID, text, subLink, kb)
 					return

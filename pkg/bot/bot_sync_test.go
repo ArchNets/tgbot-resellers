@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -333,6 +334,9 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 					"is_persistent": true,
 					"one_time_keyboard": false,
 					"input_field_placeholder": "Choose an option..."
+				},
+				"message_templates": {
+					"plan_detail": "🔥 *{plan_name}*\n📦 {traffic} | ⏳ {duration}\n💰 {price} ت | موجودی: {balance}"
 				}
 			}
 		}`))
@@ -389,6 +393,16 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 	glassKb := bot.getMainMenuInlineKeyboard(true)
 	if len(glassKb.InlineKeyboard) != 3 || glassKb.InlineKeyboard[0][0].CallbackData != "menu_btn_0_0" || glassKb.InlineKeyboard[2][0].CallbackData != "menu_admin_panel" {
 		t.Fatalf("unexpected glass inline menu keyboard: %+v", glassKb.InlineKeyboard)
+	}
+	rendered := bot.renderSectionMessage("plan_detail", "fallback", map[string]string{
+		"plan_name": "20GB VIP",
+		"traffic":   "20.00 GB",
+		"duration":  "1 ماهه",
+		"price":     "30,000",
+		"balance":   "50,000 تومان",
+	})
+	if !strings.Contains(rendered, "🔥 *20GB VIP*") || !strings.Contains(rendered, "20.00 GB") {
+		t.Fatalf("unexpected rendered plan_detail template: %q", rendered)
 	}
 
 	subKb := SubscriptionDetailKeyboardWithActions(42, false, false, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")

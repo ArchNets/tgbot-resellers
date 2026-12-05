@@ -303,6 +303,7 @@ type BotConfig struct {
 	StaffList                []BotStaffItem    `json:"staff_list"`
 	MenuLayout               [][]BotMenuButton `json:"menu_layout,omitempty"`
 	MenuOptions              *BotMenuOptions   `json:"menu_options,omitempty"`
+	MessageTemplates         map[string]string `json:"message_templates,omitempty"`
 	TrialEnabled             bool              `json:"trial_enabled"`
 	TrialSubscribeID         int64             `json:"trial_subscribe_id"`
 	TrialPoolID              int64             `json:"trial_pool_id"`
@@ -327,6 +328,7 @@ type BotConfigUpdate struct {
 	StaffList         []BotStaffItem    `json:"staff_list,omitempty"`
 	MenuLayout        [][]BotMenuButton `json:"menu_layout,omitempty"`
 	MenuOptions       *BotMenuOptions   `json:"menu_options,omitempty"`
+	MessageTemplates  map[string]string `json:"message_templates,omitempty"`
 	TrialEnabled      *bool             `json:"trial_enabled,omitempty"`
 	TrialSubscribeID  *int64            `json:"trial_subscribe_id,omitempty"`
 	TrialPoolID       *int64            `json:"trial_pool_id,omitempty"`

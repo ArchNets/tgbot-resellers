@@ -208,7 +208,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 
 		subLink := b.getSubscribeLink(targetItem.Token)
 		statusURL := b.getSubStatusPageURL(targetItem.Token)
-		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(cb.From))
+		text := BuildSubscriptionDetailTextWithBot(b, targetItem, subLink, getLang(cb.From))
 
 		kb := SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
 		b.sendSubscriptionMessage(chatID, text, subLink, kb)
@@ -280,7 +280,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 						ps := analyzeDownloadNodes(nodes)
 						subLink := b.getSubscribeLink(item.Token)
 						statusURL := b.getSubStatusPageURL(item.Token)
-						text := "✅ *تمدید اشتراک با موفقیت انجام شد!*\n\n" + BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(cb.From))
+						text := "✅ *تمدید اشتراک با موفقیت انجام شد!*\n\n" + BuildSubscriptionDetailTextWithBot(b, &subs.List[i], subLink, getLang(cb.From))
 						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
 						b.sendSubscriptionMessage(chatID, text, subLink, kb)
 						return
@@ -613,7 +613,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 						ps := analyzeDownloadNodes(nodes)
 						subLink := b.getSubscribeLink(item.Token)
 						statusURL := b.getSubStatusPageURL(item.Token)
-						text := "✅ *حجم اضافه به اشتراک شما افزوده شد!*\n\n" + BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(cb.From))
+						text := "✅ *حجم اضافه به اشتراک شما افزوده شد!*\n\n" + BuildSubscriptionDetailTextWithBot(b, &subs.List[i], subLink, getLang(cb.From))
 						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
 						b.sendSubscriptionMessage(chatID, text, subLink, kb)
 						return
@@ -808,7 +808,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		if desc == "" {
 			desc = "—"
 		}
-		text := fmt.Sprintf(MsgPlanDetail,
+		defaultText := fmt.Sprintf(MsgPlanDetail,
 			escapeMarkdown(selectedPlan.Name),
 			FormatTraffic(selectedPlan.Traffic),
 			escapeMarkdown(formatUnitTimeLabel(selectedPlan.UnitTime)),
@@ -817,6 +817,15 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 			escapeMarkdown(desc),
 			FormatUserBalance(getUserBalance(userRegisterResp), rate),
 		)
+		text := b.renderSectionMessage("plan_detail", defaultText, map[string]string{
+			"plan_name":    escapeMarkdown(selectedPlan.Name),
+			"traffic":      FormatTraffic(selectedPlan.Traffic),
+			"duration":     escapeMarkdown(formatUnitTimeLabel(selectedPlan.UnitTime)),
+			"device_limit": deviceLabel,
+			"price":        FormatMoney(selectedPlan.UnitPrice),
+			"description":  escapeMarkdown(desc),
+			"balance":      FormatUserBalance(getUserBalance(userRegisterResp), rate),
+		})
 
 		markup := PlanDetailKeyboard(selectedPlan.ID, tag)
 		b.editMessageTextWithCustomMarkup(chatID, cb.Message.MessageID, text, tgbotapi.ModeMarkdown, markup)
@@ -862,10 +871,16 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		}
 
 		b.answerCallback(cb.ID, "", false)
-		text := fmt.Sprintf("📋 *تأیید خرید اشتراک*\n\nآیا از خرید پلان *%s* به مبلغ *%s* تومان اطمینان دارید؟",
+		defaultText := fmt.Sprintf("📋 *تأیید خرید اشتراک*\n\nآیا از خرید پلان *%s* به مبلغ *%s* تومان اطمینان دارید؟",
 			escapeMarkdown(selectedPlan.Name),
 			FormatMoney(selectedPlan.UnitPrice),
 		)
+		text := b.renderSectionMessage("plan_confirm", defaultText, map[string]string{
+			"plan_name":    escapeMarkdown(selectedPlan.Name),
+			"traffic":      FormatTraffic(selectedPlan.Traffic),
+			"duration":     escapeMarkdown(formatUnitTimeLabel(selectedPlan.UnitTime)),
+			"price":        FormatMoney(selectedPlan.UnitPrice),
+		})
 
 		markup := PurchaseConfirmKeyboard(selectedPlan.ID, tag)
 		b.editMessageTextWithCustomMarkup(chatID, cb.Message.MessageID, text, tgbotapi.ModeMarkdown, markup)
