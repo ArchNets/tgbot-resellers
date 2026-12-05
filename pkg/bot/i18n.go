@@ -33,6 +33,8 @@ const (
 	BtnMySubscriptions  = "🔑 اشتراک‌های من"
 	BtnTopUpBalance     = "💳 افزایش موجودی"
 	BtnContactSupport   = "📞 پشتیبانی"
+	BtnClaimTrial       = "🎁 دریافت تست رایگان"
+	BtnServerStatus     = "📡 وضعیت سرورها"
 	BtnBack             = "🔙 بازگشت به منوی اصلی"
 
 	// Messages
@@ -298,6 +300,18 @@ func FormatBackendError(err error) string {
 	}
 	if backend.IsErrorCode(err, 40005) || backend.IsErrorCode(err, 40003) || strings.Contains(errStr, "40005") || strings.Contains(errStr, "40003") {
 		return MsgInvalidAPIKeyError
+	}
+	if backend.IsErrorCode(err, 60003) || strings.Contains(errStr, "already exists") {
+		return "⚠️ *نام اشتراک تکراری است*\n\nاین نام قبلاً ثبت شده است. لطفاً نام دیگری وارد کنید."
+	}
+	if backend.IsErrorCode(err, 63011) || strings.Contains(errStr, "63011") {
+		return "⚠️ *تست رایگان قبلاً دریافت شده است*\n\nهر کاربر فقط یک‌بار می‌تواند اشتراک تست رایگان دریافت کند."
+	}
+	if backend.IsErrorCode(err, 63012) || strings.Contains(errStr, "63012") {
+		return "⚠️ *ظرفیت تست رایگان امروز تکمیل شده است*\n\nلطفاً بعداً تلاش کنید یا یکی از پلان‌های اشتراک را تهیه فرمایید."
+	}
+	if backend.IsErrorCode(err, 63013) || strings.Contains(errStr, "63013") {
+		return "⚠️ در حال حاضر امکان دریافت اشتراک تست رایگان غیرفعال است."
 	}
 	if strings.Contains(errStr, "exceeds maximum") || strings.Contains(errStr, "exceeds maximum allowed limit") {
 		return "⚠️ *مبلغ غیرمجاز*\n\nمبلغ درخواستی بیشتر از حداکثر سقف مجاز افزایش موجودی می‌باشد."

@@ -2,6 +2,9 @@ package bot
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -648,6 +651,38 @@ func (b *Bot) syncBotConfigFromServer(ctx context.Context) {
 		_ = b.db.SetSetting("max_topup_irt", strconv.FormatInt(cfg.MaxTopupIrt, 10))
 	}
 
+	// 1c. Sync custom menu layout, menu options & trial settings
+	if len(cfg.MenuLayout) > 0 {
+		if raw, mErr := json.Marshal(cfg.MenuLayout); mErr == nil {
+			_ = b.db.SetSetting("menu_layout", string(raw))
+		}
+	} else {
+		_ = b.db.SetSetting("menu_layout", "")
+	}
+	if cfg.MenuOptions != nil {
+		if raw, oErr := json.Marshal(cfg.MenuOptions); oErr == nil {
+			_ = b.db.SetSetting("menu_options", string(raw))
+		}
+	} else {
+		_ = b.db.SetSetting("menu_options", "")
+	}
+	if cfg.TrialEnabled {
+		_ = b.db.SetSetting("trial_enabled", "on")
+	} else {
+		_ = b.db.SetSetting("trial_enabled", "off")
+	}
+	if cfg.TrialTrafficBytes > 0 {
+		_ = b.db.SetSetting("trial_traffic_bytes", strconv.FormatInt(cfg.TrialTrafficBytes, 10))
+	}
+	if cfg.TrialHours > 0 {
+		_ = b.db.SetSetting("trial_hours", strconv.FormatInt(cfg.TrialHours, 10))
+	}
+	if cfg.TrialRequirePhone {
+		_ = b.db.SetSetting("trial_require_phone", "on")
+	} else {
+		_ = b.db.SetSetting("trial_require_phone", "off")
+	}
+
 	// 2. Tag mappings (full replacement so removals in panel propagate)
 	if cfg.TagMappings != nil {
 		_ = b.db.ReplaceTagMappings(cfg.TagMappings)
@@ -854,5 +889,100 @@ func BuildSubscriptionDetailText(database *db.DB, item *backend.SubscriptionItem
 		escapeMarkdown(expStr),
 		subLink,
 	)
+}
+
+func (b *Bot) isTrialEnabled() bool {
+	if b.db == nil {
+		return false
+	}
+	val, _ := b.db.GetSetting("trial_enabled")
+	return val == "on"
+}
+
+func (b *Bot) isTrialPhoneRequired() bool {
+	if b.db == nil {
+		return false
+	}
+	val, _ := b.db.GetSetting("trial_require_phone")
+	return val == "on"
+}
+
+func (b *Bot) getMenuLayout() [][]backend.BotMenuButton {
+	if b.db == nil {
+		return nil
+	}
+	raw, _ := b.db.GetSetting("menu_layout")
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var layout [][]backend.BotMenuButton
+	if err := json.Unmarshal([]byte(raw), &layout); err != nil {
+		return nil
+	}
+	return layout
+}
+
+func (b *Bot) getMenuOptions() *backend.BotMenuOptions {
+	if b.db == nil {
+		return nil
+	}
+	raw, _ := b.db.GetSetting("menu_options")
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var opts backend.BotMenuOptions
+	if err := json.Unmarshal([]byte(raw), &opts); err != nil {
+		return nil
+	}
+	return &opts
+}
+
+func (b *Bot) getMainMenuKeyboard(isAdmin bool) TelegramReplyKeyboardMarkup {
+	return MainMenuKeyboardFromLayout(isAdmin, b.getMenuLayout(), b.isTrialEnabled(), b.getMenuOptions())
+}
+
+func (b *Bot) resolveMenuAction(text string) (action string, customText string) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return "", ""
+	}
+	for _, row := range b.getMenuLayout() {
+		for _, btn := range row {
+			if !btn.Enabled {
+				continue
+			}
+			if strings.TrimSpace(btn.Label) == trimmed {
+				return btn.Action, btn.Text
+			}
+		}
+	}
+	// Fallback to built-in default button labels so cached Telegram keyboards continue working
+	switch trimmed {
+	case BtnBuyService:
+		return "buy_service", ""
+	case BtnMySubscriptions:
+		return "my_subscriptions", ""
+	case BtnAccountInfo:
+		return "account_info", ""
+	case BtnTopUpBalance:
+		return "top_up_balance", ""
+	case BtnContactSupport:
+		return "contact_support", ""
+	case BtnClaimTrial:
+		return "claim_trial", ""
+	case BtnServerStatus:
+		return "server_status", ""
+	}
+	return "", ""
+}
+
+func hashPhoneNumber(phone string) string {
+	clean := strings.TrimSpace(phone)
+	clean = strings.ReplaceAll(clean, " ", "")
+	clean = strings.ReplaceAll(clean, "-", "")
+	clean = strings.TrimPrefix(clean, "+")
+	clean = strings.TrimPrefix(clean, "00")
+	sum := sha256.Sum256([]byte(clean))
+	return hex.EncodeToString(sum[:])
 }
 

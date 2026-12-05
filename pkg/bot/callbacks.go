@@ -319,6 +319,352 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		return
 	}
 
+	if strings.HasPrefix(data, "sub_rename_") {
+		parts := strings.Split(data, "_") // sub_rename_<id>_<page>
+		if len(parts) < 4 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[2], 10, 64)
+		page, _ := strconv.Atoi(parts[3])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetRenameTarget(chatID, subID, page)
+		b.session.SetState(chatID, StateAwaitingSubRename)
+		reply := tgbotapi.NewMessage(chatID, "✏️ لطفاً نام جدید و غیرتکراری برای این اشتراک وارد کنید:")
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_conns_") {
+		parts := strings.Split(data, "_") // sub_conns_<id>_<page>
+		if len(parts) < 4 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[2], 10, 64)
+		page, _ := strconv.Atoi(parts[3])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		conns, cErr := b.client.GetSubConnections(ctx, subID)
+		if cErr != nil || conns == nil {
+			b.sendSimpleMessage(chatID, FormatBackendError(cErr))
+			return
+		}
+		var sb strings.Builder
+		devLimit := "نامحدود"
+		if conns.DeviceLimit > 0 {
+			devLimit = fmt.Sprintf("%d", conns.DeviceLimit)
+		}
+		speedStr := "نامحدود"
+		if conns.SpeedLimit > 0 {
+			speedStr = FormatTraffic(conns.SpeedLimit) + "/s"
+		}
+		sb.WriteString(fmt.Sprintf("📱 *دستگاه‌های متصل:* `%d / %s`\n⚡ *محدودیت سرعت:* `%s`\n\n", conns.OnlineCount, devLimit, speedStr))
+		if len(conns.OnlineConnections) > 0 {
+			sb.WriteString("🔗 *اتصالات فعال:*\n")
+			for _, oc := range conns.OnlineConnections {
+				sb.WriteString(fmt.Sprintf("- `%s` | %s | %s\n", escapeMarkdown(oc.IP), escapeMarkdown(oc.Protocol), escapeMarkdown(oc.ServerName)))
+			}
+			sb.WriteString("\n")
+		} else {
+			sb.WriteString("🔗 در حال حاضر هیچ دستگاه فعالی متصل نیست.\n\n")
+		}
+		if len(conns.Servers) > 0 {
+			sb.WriteString("📡 *وضعیت سرورهای مجاز:*\n")
+			for _, srv := range conns.Servers {
+				st := "🟢 آنلاین"
+				if !srv.Online {
+					st = "🔴 آفلاین"
+				}
+				sb.WriteString(fmt.Sprintf("• %s — %s\n", escapeMarkdown(srv.Name), st))
+			}
+		}
+		backKb := tgbotapi.NewInlineKeyboardMarkup(
+			tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت به اشتراک", fmt.Sprintf("sub_detail_%d_%d", subID, page))),
+		)
+		msg := tgbotapi.NewMessage(chatID, sb.String())
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = backKb
+		b.sendChattableWithMarkdownFallback(chatID, msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_traffic_") {
+		parts := strings.Split(data, "_") // sub_traffic_<id>_<page>
+		if len(parts) < 4 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[2], 10, 64)
+		page, _ := strconv.Atoi(parts[3])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		logsResp, lErr := b.client.GetSubTrafficLogs(ctx, subID, 7)
+		if lErr != nil || logsResp == nil {
+			b.sendSimpleMessage(chatID, FormatBackendError(lErr))
+			return
+		}
+		var sb strings.Builder
+		sb.WriteString("📊 *گزارش مصرف ۷ روز اخیر:*\n\n")
+		if len(logsResp.List) == 0 {
+			sb.WriteString("مصرفی در ۷ روز گذشته ثبت نشده است.")
+		} else {
+			for _, d := range logsResp.List {
+				dateLabel := d.Date
+				if len(dateLabel) > 10 {
+					dateLabel = dateLabel[:10]
+				}
+				sb.WriteString(fmt.Sprintf("📅 `%s` — کل: *%s* (⬇️ %s | ⬆️ %s)\n",
+					dateLabel, FormatTraffic(d.Total), FormatTraffic(d.Download), FormatTraffic(d.Upload)))
+			}
+		}
+		backKb := tgbotapi.NewInlineKeyboardMarkup(
+			tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت به اشتراک", fmt.Sprintf("sub_detail_%d_%d", subID, page))),
+		)
+		msg := tgbotapi.NewMessage(chatID, sb.String())
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = backKb
+		b.sendChattableWithMarkdownFallback(chatID, msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_apps_os_") {
+		parts := strings.Split(data, "_") // sub_apps_os_<id>_<page>_<os>
+		if len(parts) < 6 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		osName := parts[5]
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		var appText string
+		switch osName {
+		case "android":
+			appText = "🤖 *برنامه‌های پیشنهادی اندروید:*\n\n• *v2rayNG* (Google Play / GitHub)\n• *Hiddify* (Google Play / GitHub)\n• *Sing-Box* (Google Play)\n\nلینک اشتراک خود را کپی کرده و در برنامه گزینه *Import from Clipboard* را بزنید."
+		case "ios":
+			appText = "🍎 *برنامه‌های پیشنهادی آیفون (iOS):*\n\n• *Streisand* (App Store)\n• *V2Box* (App Store)\n• *Sing-Box* (App Store)\n\nلینک اشتراک را کپی کرده و در برنامه اضافه کنید."
+		case "windows":
+			appText = "🪟 *برنامه‌های پیشنهادی ویندوز:*\n\n• *Hiddify Desktop* (GitHub)\n• *v2rayN* (GitHub)\n• *Clash Verge Rev* (GitHub)"
+		case "mac":
+			appText = "💻 *برنامه‌های پیشنهادی مک (macOS):*\n\n• *Hiddify* (GitHub)\n• *Sing-Box* (App Store)\n• *Streisand* (Apple Silicon)"
+		case "linux":
+			appText = "🐧 *برنامه‌های پیشنهادی لینوکس:*\n\n• *Hiddify* (AppImage / Deb)\n• *Sing-Box* / *Clash Verge Rev*"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		u, _ := b.db.GetUser(chatID)
+		var statusURL string
+		if u != nil {
+			if subs, sErr := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 100); sErr == nil && subs != nil {
+				for _, item := range subs.List {
+					if item.ID == subID {
+						statusURL = b.getSubStatusPageURL(item.Token)
+						break
+					}
+				}
+			}
+		}
+		var rows [][]tgbotapi.InlineKeyboardButton
+		if statusURL != "" {
+			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonURL("🌐 باز کردن صفحه اتصال و دانلود مستقیم", statusURL)))
+		}
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت", fmt.Sprintf("sub_apps_%d_%d", subID, page))))
+		msg := tgbotapi.NewMessage(chatID, appText)
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+		b.sendChattableWithMarkdownFallback(chatID, msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_apps_") {
+		parts := strings.Split(data, "_") // sub_apps_<id>_<page>
+		if len(parts) < 4 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[2], 10, 64)
+		page, _ := strconv.Atoi(parts[3])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		msg := tgbotapi.NewMessage(chatID, "📲 *انتخاب سیستم‌عامل*\n\nلطفاً سیستم‌عامل دستگاه خود را برای دریافت برنامه و راهنمای اتصال انتخاب کنید:")
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = AppOSPickerKeyboard(subID, page)
+		b.api.Send(msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_addtraffic_confirm_") {
+		parts := strings.Split(data, "_") // sub_addtraffic_confirm_<id>_<page>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		kb := SubscriptionActionConfirmKeyboard("sub_addtraffic", subID, page)
+		msg := tgbotapi.NewMessage(chatID, "➕ *تایید خرید حجم اضافه*\n\nحجم پلان شما با کسر هزینه از کیف پول به حجم باقی‌مانده فعلی اضافه می‌شود (بدون تغییر لینک اشتراک).\nآیا تایید می‌کنید؟")
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = kb
+		b.api.Send(msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_addtraffic_exec_") {
+		if !b.session.TryLock(chatID) {
+			b.answerCallback(cb.ID, "درخواست شما در حال پردازش است...", true)
+			return
+		}
+		defer b.session.Unlock(chatID)
+		parts := strings.Split(data, "_") // sub_addtraffic_exec_<id>_<page>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		falseVal := false
+		renewResp, err := b.client.RenewUserSubscribe(ctx, &backend.RenewUserSubscribeRequest{
+			UserSubscribeID:   subID,
+			ChargeFromBalance: true,
+			ResetTraffic:      &falseVal,
+		})
+		if err != nil {
+			b.answerCallback(cb.ID, "❌ خطا در خرید حجم اضافه", true)
+			reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			b.api.Send(reply)
+			return
+		}
+		b.answerCallback(cb.ID, "✅ حجم اضافه با موفقیت افزوده شد!", false)
+		u, _ := b.db.GetUser(chatID)
+		if u != nil {
+			if subs, sErr := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 100); sErr == nil && subs != nil {
+				for i, item := range subs.List {
+					if item.ID == renewResp.UserSubscribeID {
+						nodes, _ := b.client.GetDownloadNodes(ctx, item.ID)
+						ps := analyzeDownloadNodes(nodes)
+						subLink := b.getSubscribeLink(item.Token)
+						statusURL := b.getSubStatusPageURL(item.Token)
+						text := "✅ *حجم اضافه به اشتراک شما افزوده شد!*\n\n" + BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(cb.From))
+						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
+						b.sendSubscriptionMessage(chatID, text, subLink, kb)
+						return
+					}
+				}
+			}
+		}
+		b.sendSimpleMessage(chatID, "✅ حجم اضافه با موفقیت به اشتراک شما افزوده شد.")
+		return
+	}
+
+	if data == "user_wallet_history" {
+		b.answerCallback(cb.ID, "", false)
+		u, _ := b.db.GetUser(chatID)
+		if u == nil {
+			b.sendSimpleMessage(chatID, MsgGeneralError)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		rate := b.rateMgr.GetRate(ctx, b.client)
+		orders, oErr := b.client.GetUserOrders(ctx, u.UserID, 1, 5)
+		logs, lErr := b.client.GetUserBalanceLogs(ctx, u.UserID, 1, 5)
+		var sb strings.Builder
+		sb.WriteString("🧾 *تاریخچه سفارش‌های شارژ و تراکنش‌ها:*\n\n")
+		if oErr == nil && orders != nil && len(orders.List) > 0 {
+			sb.WriteString("💳 *آخرین درخواست‌های شارژ:*\n")
+			for _, ord := range orders.List {
+				sb.WriteString(fmt.Sprintf("• `%s` — %s تومان (%s)\n", ord.OrderNo, FormatMoney(ord.OriginalAmount), ord.Status))
+			}
+			sb.WriteString("\n")
+		}
+		if lErr == nil && logs != nil && len(logs.List) > 0 {
+			sb.WriteString("📒 *آخرین تراکنش‌های کیف پول:*\n")
+			for _, lg := range logs.List {
+				sign := "+"
+				if lg.Amount < 0 {
+					sign = "-"
+				}
+				absAmt := lg.Amount
+				if absAmt < 0 {
+					absAmt = -absAmt
+				}
+				sb.WriteString(fmt.Sprintf("• %s%s (موجودی: %s)\n", sign, FormatUserBalance(absAmt, rate), FormatUserBalance(lg.Balance, rate)))
+			}
+		}
+		if (oErr != nil || orders == nil || len(orders.List) == 0) && (lErr != nil || logs == nil || len(logs.List) == 0) {
+			sb.WriteString("هنوز تراکنشی ثبت نشده است.")
+		}
+		msg := tgbotapi.NewMessage(chatID, sb.String())
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		b.sendChattableWithMarkdownFallback(chatID, msg)
+		return
+	}
+
+	if data == "user_send_support" {
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetState(chatID, StateAwaitingSupportTicket)
+		reply := tgbotapi.NewMessage(chatID, "💬 لطفاً پیام، سوال یا تصویر مشکل خود را ارسال کنید تا مستقیماً برای پشتیبانی فرستاده شود:")
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_reply_user_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		idStr := strings.TrimPrefix(data, "admin_reply_user_")
+		targetChat, err := strconv.ParseInt(idStr, 10, 64)
+		if err != nil || targetChat <= 0 {
+			b.answerCallback(cb.ID, "شناسه کاربر نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetReplyTarget(chatID, targetChat)
+		b.session.SetState(chatID, StateAdminAwaitingSupportReply)
+		reply := tgbotapi.NewMessage(chatID, fmt.Sprintf("↩️ پاسخ خود برای کاربر `%d` را بنویسید:", targetChat))
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
 	// 1. Select Tag/Category Flow
 	if strings.HasPrefix(data, "select_tag_") {
 		tag := strings.TrimPrefix(data, "select_tag_")

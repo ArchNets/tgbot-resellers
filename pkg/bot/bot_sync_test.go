@@ -304,3 +304,82 @@ func TestBot_SyncDeletionsAndDomainSettings(t *testing.T) {
 		t.Fatalf("expected staff 1002 removed after sync")
 	}
 }
+
+func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{
+			"code": 200,
+			"msg": "success",
+			"data": {
+				"bot_id": 7,
+				"trial_enabled": true,
+				"trial_traffic_bytes": 524288000,
+				"trial_hours": 2,
+				"trial_require_phone": true,
+				"menu_layout": [
+					[
+						{"action": "buy_service", "label": "🛍️ Store", "enabled": true, "style": "primary", "icon_custom_emoji_id": "5368324170671202286"},
+						{"action": "claim_trial", "label": "🎁 Free Test", "enabled": true, "style": "success"}
+					],
+					[
+						{"action": "custom_text", "label": "📚 Guide", "enabled": true, "text": "Use Sing-Box", "style": "danger"}
+					]
+				],
+				"menu_options": {
+					"resize_keyboard": true,
+					"is_persistent": true,
+					"one_time_keyboard": false,
+					"input_field_placeholder": "Choose an option..."
+				}
+			}
+		}`))
+	}))
+	defer server.Close()
+
+	sqliteDB, err := db.NewDB(filepath.Join(t.TempDir(), "menu_sync.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqliteDB.Close()
+
+	bot := &Bot{
+		db:     sqliteDB,
+		client: backend.NewClient(server.URL, "rn_test_key", nil, false, 7),
+		cfg:    &config.Config{BotID: 7},
+	}
+
+	bot.syncBotConfigFromServer(context.Background())
+	if !bot.isTrialEnabled() || !bot.isTrialPhoneRequired() {
+		t.Fatalf("expected trial_enabled and trial_require_phone true")
+	}
+
+	act, customTxt := bot.resolveMenuAction("📚 Guide")
+	if act != "custom_text" || customTxt != "Use Sing-Box" {
+		t.Fatalf("unexpected resolved custom_text action: %q, %q", act, customTxt)
+	}
+	act2, _ := bot.resolveMenuAction("🛍️ Store")
+	if act2 != "buy_service" {
+		t.Fatalf("expected buy_service, got %q", act2)
+	}
+	// Legacy fallback label still resolves
+	act3, _ := bot.resolveMenuAction(BtnMySubscriptions)
+	if act3 != "my_subscriptions" {
+		t.Fatalf("expected fallback my_subscriptions, got %q", act3)
+	}
+
+	kb := bot.getMainMenuKeyboard(false)
+	if len(kb.Keyboard) != 2 || len(kb.Keyboard[0]) != 2 || kb.Keyboard[0][0].Text != "🛍️ Store" {
+		t.Fatalf("unexpected dynamic keyboard: %+v", kb.Keyboard)
+	}
+	if kb.Keyboard[0][0].Style != "primary" || kb.Keyboard[0][0].IconCustomEmojiID != "5368324170671202286" {
+		t.Fatalf("expected style/icon_custom_emoji_id on button, got %+v", kb.Keyboard[0][0])
+	}
+	if kb.Keyboard[1][0].Style != "danger" {
+		t.Fatalf("expected danger style on button, got %+v", kb.Keyboard[1][0])
+	}
+	if !kb.ResizeKeyboard || !kb.IsPersistent || kb.OneTimeKeyboard || kb.InputFieldPlaceholder != "Choose an option..." {
+		t.Fatalf("unexpected menu options on reply keyboard: %+v", kb)
+	}
+}

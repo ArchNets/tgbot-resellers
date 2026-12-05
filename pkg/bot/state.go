@@ -33,6 +33,10 @@ const (
 	StateAdminAwaitingUserCreditAmount UserState = "admin_awaiting_user_credit_amount"
 	StateAdminAwaitingBroadcast        UserState = "admin_awaiting_broadcast"
 	StateAwaitingSubCustomName         UserState = "awaiting_sub_custom_name"
+	StateAwaitingSubRename             UserState = "awaiting_sub_rename"
+	StateAwaitingTrialPhone            UserState = "awaiting_trial_phone"
+	StateAwaitingSupportTicket         UserState = "awaiting_support_ticket"
+	StateAdminAwaitingSupportReply     UserState = "admin_awaiting_support_reply"
 	StateAwaitingGatewayAmount         UserState = "awaiting_gw_amount"
 )
 
@@ -53,6 +57,9 @@ type Session struct {
 	TargetUserID            int64
 	TargetTelegramID        int64
 	BroadcastText           string
+	RenameSubID             int64
+	RenamePage              int
+	ReplyTargetChatID       int64
 	PurchasingPlanID        int64
 	PurchasingPlanName      string
 	PurchasingUnitTime      string
@@ -277,6 +284,29 @@ func (s *SessionManager) SetBroadcastText(telegramID int64, text string) {
 		s.sessions[telegramID] = sess
 	}
 	sess.BroadcastText = text
+}
+
+func (s *SessionManager) SetRenameTarget(telegramID int64, subID int64, page int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.RenameSubID = subID
+	sess.RenamePage = page
+}
+
+func (s *SessionManager) SetReplyTarget(adminChatID int64, userChatID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[adminChatID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[adminChatID] = sess
+	}
+	sess.ReplyTargetChatID = userChatID
 }
 
 func (s *SessionManager) Clear(telegramID int64) {

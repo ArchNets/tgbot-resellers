@@ -640,4 +640,66 @@ func (c *Client) UpdateResellerUser(ctx context.Context, req *UpdateResellerUser
 	return c.do(httpReq, nil)
 }
 
+func (c *Client) UpdateUserSubscribe(ctx context.Context, req *UpdateUserSubscribeRequest) error {
+	httpReq, err := c.newRequest(ctx, "PUT", "/v1/reseller/user/subscribe", req)
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
+func (c *Client) ClaimTrial(ctx context.Context, req *ClaimTrialRequest) (*ClaimTrialResponse, error) {
+	if req.BotID == 0 && c.botID > 0 {
+		req.BotID = c.botID
+	}
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/user/trial", req)
+	if err != nil {
+		return nil, err
+	}
+	var resp ClaimTrialResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) GetSubConnections(ctx context.Context, subID int64) (*SubConnectionsResponse, error) {
+	path := fmt.Sprintf("/v1/reseller/user/subscribe/connections?id=%d", subID)
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp SubConnectionsResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) GetSubTrafficLogs(ctx context.Context, subID int64, days int) (*SubTrafficLogsResponse, error) {
+	path := fmt.Sprintf("/v1/reseller/user/subscribe/traffic_logs?id=%d&days=%d", subID, days)
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp SubTrafficLogsResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) GetUserOrders(ctx context.Context, userID int64, page, size int) (*RechargeListResponse, error) {
+	path := fmt.Sprintf("/v1/reseller/user/orders?user_id=%d&page=%d&size=%d", userID, page, size)
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp RechargeListResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 

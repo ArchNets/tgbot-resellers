@@ -272,6 +272,22 @@ type BotStaffItem struct {
 	AddedAt     int64  `json:"added_at"`
 }
 
+type BotMenuButton struct {
+	Action            string `json:"action"`
+	Label             string `json:"label"`
+	Enabled           bool   `json:"enabled"`
+	Text              string `json:"text,omitempty"`
+	Style             string `json:"style,omitempty"`
+	IconCustomEmojiID string `json:"icon_custom_emoji_id,omitempty"`
+}
+
+type BotMenuOptions struct {
+	ResizeKeyboard        bool   `json:"resize_keyboard"`
+	IsPersistent          bool   `json:"is_persistent"`
+	OneTimeKeyboard       bool   `json:"one_time_keyboard"`
+	InputFieldPlaceholder string `json:"input_field_placeholder,omitempty"`
+}
+
 type BotConfig struct {
 	BotID                    int64             `json:"bot_id"`
 	WelcomeText              string            `json:"welcome_text"`
@@ -283,22 +299,38 @@ type BotConfig struct {
 	RemindersEnabled         bool              `json:"reminders_enabled"`
 	TagMappings              map[string]string `json:"tag_mappings"`
 	StaffList                []BotStaffItem    `json:"staff_list"`
+	MenuLayout               [][]BotMenuButton `json:"menu_layout,omitempty"`
+	MenuOptions              *BotMenuOptions   `json:"menu_options,omitempty"`
+	TrialEnabled             bool              `json:"trial_enabled"`
+	TrialSubscribeID         int64             `json:"trial_subscribe_id"`
+	TrialPoolID              int64             `json:"trial_pool_id"`
+	TrialTrafficBytes        int64             `json:"trial_traffic_bytes"`
+	TrialHours               int64             `json:"trial_hours"`
+	TrialRequirePhone        bool              `json:"trial_require_phone"`
 	EffectiveSubscribeDomain string            `json:"effective_subscribe_domain,omitempty"`
 	SubscribePath            string            `json:"subscribe_path,omitempty"`
 	MaxTopupIrt              int64             `json:"max_topup_irt,omitempty"`
 }
 
 type BotConfigUpdate struct {
-	BotID            *int64            `json:"bot_id,omitempty"`
-	WelcomeText      *string           `json:"welcome_text,omitempty"`
-	WelcomeImage     *string           `json:"welcome_image,omitempty"`
-	SupportText      *string           `json:"support_text,omitempty"`
-	SupportImage     *string           `json:"support_image,omitempty"`
-	RequiredChannel  *string           `json:"required_channel,omitempty"`
-	QREnabled        *bool             `json:"qr_enabled,omitempty"`
-	RemindersEnabled *bool             `json:"reminders_enabled,omitempty"`
-	TagMappings      map[string]string `json:"tag_mappings,omitempty"`
-	StaffList        []BotStaffItem    `json:"staff_list,omitempty"`
+	BotID             *int64            `json:"bot_id,omitempty"`
+	WelcomeText       *string           `json:"welcome_text,omitempty"`
+	WelcomeImage      *string           `json:"welcome_image,omitempty"`
+	SupportText       *string           `json:"support_text,omitempty"`
+	SupportImage      *string           `json:"support_image,omitempty"`
+	RequiredChannel   *string           `json:"required_channel,omitempty"`
+	QREnabled         *bool             `json:"qr_enabled,omitempty"`
+	RemindersEnabled  *bool             `json:"reminders_enabled,omitempty"`
+	TagMappings       map[string]string `json:"tag_mappings,omitempty"`
+	StaffList         []BotStaffItem    `json:"staff_list,omitempty"`
+	MenuLayout        [][]BotMenuButton `json:"menu_layout,omitempty"`
+	MenuOptions       *BotMenuOptions   `json:"menu_options,omitempty"`
+	TrialEnabled      *bool             `json:"trial_enabled,omitempty"`
+	TrialSubscribeID  *int64            `json:"trial_subscribe_id,omitempty"`
+	TrialPoolID       *int64            `json:"trial_pool_id,omitempty"`
+	TrialTrafficBytes *int64            `json:"trial_traffic_bytes,omitempty"`
+	TrialHours        *int64            `json:"trial_hours,omitempty"`
+	TrialRequirePhone *bool             `json:"trial_require_phone,omitempty"`
 }
 
 type BotUserItem struct {
@@ -422,4 +454,59 @@ type UpdateResellerUserRequest struct {
 	UserID int64 `json:"user_id"`
 	Enable *bool `json:"enable,omitempty"`
 }
+
+type UpdateUserSubscribeRequest struct {
+	UserSubscribeID int64  `json:"user_subscribe_id"`
+	CustomName      string `json:"custom_name,omitempty"`
+}
+
+type ClaimTrialRequest struct {
+	UserID     int64  `json:"user_id,omitempty"`
+	TelegramID int64  `json:"telegram_id,omitempty"`
+	BotID      int64  `json:"bot_id,omitempty"`
+	PhoneHash  string `json:"phone_hash,omitempty"`
+}
+
+type ClaimTrialResponse struct {
+	UserSubscribeID int64  `json:"user_subscribe_id"`
+	UserID          int64  `json:"user_id"`
+	Token           string `json:"token"`
+	Traffic         int64  `json:"traffic"`
+	ExpireTime      int64  `json:"expire_time"`
+}
+
+type OnlineConnection struct {
+	IP         string `json:"ip"`
+	Protocol   string `json:"protocol"`
+	ServerID   int64  `json:"server_id"`
+	ServerName string `json:"server_name"`
+}
+
+type SubServerItem struct {
+	ServerID int64    `json:"server_id"`
+	Name     string   `json:"name"`
+	Online   bool     `json:"online"`
+	Tags     []string `json:"tags,omitempty"`
+}
+
+type SubConnectionsResponse struct {
+	OnlineCount       int                `json:"online_count"`
+	DeviceLimit       int64              `json:"device_limit"`
+	SpeedLimit        int64              `json:"speed_limit"`
+	OnlineConnections []OnlineConnection `json:"online_connections"`
+	Servers           []SubServerItem    `json:"servers"`
+}
+
+type DailyTrafficItem struct {
+	Date     string `json:"date"`
+	Upload   int64  `json:"upload"`
+	Download int64  `json:"download"`
+	Total    int64  `json:"total"`
+}
+
+type SubTrafficLogsResponse struct {
+	List []DailyTrafficItem `json:"list"`
+}
+
+
 

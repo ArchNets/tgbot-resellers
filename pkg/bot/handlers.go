@@ -174,37 +174,17 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(welcomeImage))
 			reply.Caption = welcomeText
 			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 			b.sendPhotoWithMarkdownFallback(chatID, reply)
 		} else {
 			reply := tgbotapi.NewMessage(chatID, welcomeText)
 			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 			b.sendChattableWithMarkdownFallback(chatID, reply)
 		}
 
 	case BtnAccountInfo:
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		resp, err := b.client.RegisterUser(ctx, &backend.UserRegisterRequest{
-			TelegramID: chatID,
-		})
-		if err != nil {
-			log.Printf("Backend info fetch error: %v", err)
-			msg := tgbotapi.NewMessage(chatID, FormatBackendError(err))
-			msg.ParseMode = tgbotapi.ModeMarkdown
-			b.api.Send(msg)
-			return
-		}
-
-		rate := b.rateMgr.GetRate(ctx, b.client)
-		formattedBalance := FormatUserBalance(getUserBalance(resp), rate)
-		text := fmt.Sprintf(MsgAccountInfo, chatID, resp.UserID, formattedBalance)
-		reply := tgbotapi.NewMessage(chatID, text)
-		reply.ParseMode = tgbotapi.ModeMarkdown
-		reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
-		b.api.Send(reply)
+		b.handleAccountInfo(chatID)
 
 	case BtnBuyService:
 		b.handleBuyService(chatID)
@@ -219,92 +199,16 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		if !b.checkChannelGate(chatID) {
 			return
 		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		methods, err := b.client.GetPaymentMethods(ctx)
-		var enabledMethods []backend.PaymentMethodItem
-		if err == nil {
-			for _, m := range methods {
-				if m.Enable {
-					enabledMethods = append(enabledMethods, m)
-				}
-			}
-		}
-
-		if len(enabledMethods) == 0 {
-			// Fallback to legacy GetPaymentCard
-			card, err := b.client.GetPaymentCard(ctx, b.cfg.BotID)
-			if err != nil || card == nil || !card.Enabled || strings.TrimSpace(card.CardNumber) == "" {
-				b.sendSimpleMessage(chatID, Tr(getLang(msg.From), "payments_unavailable"))
-				return
-			}
-
-			text := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
-			reply := tgbotapi.NewMessage(chatID, text)
-			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = BackKeyboard()
-			b.api.Send(reply)
-			b.session.SetState(chatID, StateAwaitingAmount)
-			return
-		}
-
-		if len(enabledMethods) == 1 {
-			m := enabledMethods[0]
-			if m.Platform == "CardToCard" {
-				card, err := b.client.GetPaymentCard(ctx, b.cfg.BotID)
-				if err == nil && card != nil && card.Enabled && strings.TrimSpace(card.CardNumber) != "" {
-					text := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
-					reply := tgbotapi.NewMessage(chatID, text)
-					reply.ParseMode = tgbotapi.ModeMarkdown
-					reply.ReplyMarkup = BackKeyboard()
-					b.api.Send(reply)
-					b.session.SetState(chatID, StateAwaitingAmount)
-					return
-				}
-			} else {
-				// Single online gateway
-				name := m.Name
-				if name == "" {
-					name = m.Platform
-				}
-				b.session.SetSelectedPayment(chatID, m.ID, name, m.Platform)
-				b.session.SetState(chatID, StateAwaitingGatewayAmount)
-
-				text := fmt.Sprintf("💳 پرداخت آنلاین از طریق *%s*\n\nلطفاً مبلغ مورد نظر برای افزایش موجودی را به تومان وارد کنید:\n(مثلاً: 50000)", name)
-				reply := tgbotapi.NewMessage(chatID, text)
-				reply.ParseMode = tgbotapi.ModeMarkdown
-				reply.ReplyMarkup = BackKeyboard()
-				b.api.Send(reply)
-				return
-			}
-		}
-
-		// Multiple methods available: prompt with inline keyboard
-		text := "💳 لطفاً روش پرداخت مورد نظر خود را انتخاب کنید:"
-		reply := tgbotapi.NewMessage(chatID, text)
-		reply.ReplyMarkup = PaymentMethodSelectionKeyboard(enabledMethods)
-		b.api.Send(reply)
+		b.handleTopUp(chatID, msg.From)
 
 	case BtnContactSupport:
-		supportText, _ := b.db.GetSetting("support_text")
-		if supportText == "" {
-			supportText = MsgContactSupportText
-		}
-		supportImage, _ := b.db.GetSetting("support_image")
-		if supportImage != "" {
-			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(supportImage))
-			reply.Caption = supportText
-			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
-			b.sendPhotoWithMarkdownFallback(chatID, reply)
-		} else {
-			reply := tgbotapi.NewMessage(chatID, supportText)
-			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
-			b.sendChattableWithMarkdownFallback(chatID, reply)
-		}
+		b.handleSupportMenu(chatID, isAdmin)
+
+	case BtnClaimTrial:
+		b.handleClaimTrial(chatID, u, isAdmin)
+
+	case BtnServerStatus:
+		b.handleServerStatus(chatID, u)
 
 	case BtnAdminPanel, "/admin":
 		if !isAdmin {
@@ -606,10 +510,240 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		b.api.Send(reply)
 
 	default:
+		if action, customText := b.resolveMenuAction(msg.Text); action != "" {
+			switch action {
+			case "buy_service":
+				b.handleBuyService(chatID)
+			case "my_subscriptions":
+				if b.checkChannelGate(chatID) {
+					b.renderSubscriptionsListPage(chatID, 0, 1, msg.From)
+				}
+			case "account_info":
+				b.handleAccountInfo(chatID)
+			case "top_up_balance":
+				if b.checkChannelGate(chatID) {
+					b.handleTopUp(chatID, msg.From)
+				}
+			case "contact_support":
+				b.handleSupportMenu(chatID, isAdmin)
+			case "claim_trial":
+				b.handleClaimTrial(chatID, u, isAdmin)
+			case "server_status":
+				b.handleServerStatus(chatID, u)
+			case "support_ticket":
+				b.session.SetState(chatID, StateAwaitingSupportTicket)
+				reply := tgbotapi.NewMessage(chatID, "💬 پیام یا سوال خود را برای تیم پشتیبانی ارسال کنید:")
+				reply.ReplyMarkup = BackKeyboard()
+				b.api.Send(reply)
+			case "custom_text":
+				if strings.TrimSpace(customText) != "" {
+					reply := tgbotapi.NewMessage(chatID, customText)
+					reply.ParseMode = tgbotapi.ModeMarkdown
+					reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+					b.sendChattableWithMarkdownFallback(chatID, reply)
+				}
+				return
+			}
+			return
+		}
 		reply := tgbotapi.NewMessage(chatID, "لطفاً یک گزینه از منوی زیر را انتخاب کنید:")
-		reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
+		reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 		b.api.Send(reply)
 	}
+}
+
+func (b *Bot) handleAccountInfo(chatID int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	resp, err := b.client.RegisterUser(ctx, &backend.UserRegisterRequest{
+		TelegramID: chatID,
+	})
+	if err != nil {
+		log.Printf("Backend info fetch error: %v", err)
+		msg := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		b.api.Send(msg)
+		return
+	}
+
+	rate := b.rateMgr.GetRate(ctx, b.client)
+	formattedBalance := FormatUserBalance(getUserBalance(resp), rate)
+	text := fmt.Sprintf(MsgAccountInfo, chatID, resp.UserID, formattedBalance)
+	reply := tgbotapi.NewMessage(chatID, text)
+	reply.ParseMode = tgbotapi.ModeMarkdown
+	reply.ReplyMarkup = AccountActionsKeyboard()
+	b.sendChattableWithMarkdownFallback(chatID, reply)
+}
+
+func (b *Bot) handleTopUp(chatID int64, from *tgbotapi.User) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	methods, err := b.client.GetPaymentMethods(ctx)
+	var enabledMethods []backend.PaymentMethodItem
+	if err == nil {
+		for _, m := range methods {
+			if m.Enable {
+				enabledMethods = append(enabledMethods, m)
+			}
+		}
+	}
+
+	if len(enabledMethods) == 0 {
+		card, err := b.client.GetPaymentCard(ctx, b.cfg.BotID)
+		if err != nil || card == nil || !card.Enabled || strings.TrimSpace(card.CardNumber) == "" {
+			b.sendSimpleMessage(chatID, Tr(getLang(from), "payments_unavailable"))
+			return
+		}
+
+		text := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
+		reply := tgbotapi.NewMessage(chatID, text)
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		b.session.SetState(chatID, StateAwaitingAmount)
+		return
+	}
+
+	if len(enabledMethods) == 1 {
+		m := enabledMethods[0]
+		if m.Platform == "CardToCard" {
+			card, err := b.client.GetPaymentCard(ctx, b.cfg.BotID)
+			if err == nil && card != nil && card.Enabled && strings.TrimSpace(card.CardNumber) != "" {
+				text := fmt.Sprintf(MsgTopUpCardInfo, card.CardNumber, card.CardOwner)
+				reply := tgbotapi.NewMessage(chatID, text)
+				reply.ParseMode = tgbotapi.ModeMarkdown
+				reply.ReplyMarkup = BackKeyboard()
+				b.api.Send(reply)
+				b.session.SetState(chatID, StateAwaitingAmount)
+				return
+			}
+		} else {
+			name := m.Name
+			if name == "" {
+				name = m.Platform
+			}
+			b.session.SetSelectedPayment(chatID, m.ID, name, m.Platform)
+			b.session.SetState(chatID, StateAwaitingGatewayAmount)
+
+			text := fmt.Sprintf("💳 پرداخت آنلاین از طریق *%s*\n\nلطفاً مبلغ مورد نظر برای افزایش موجودی را به تومان وارد کنید:\n(مثلاً: 50000)", name)
+			reply := tgbotapi.NewMessage(chatID, text)
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = BackKeyboard()
+			b.api.Send(reply)
+			return
+		}
+	}
+
+	text := "💳 لطفاً روش پرداخت مورد نظر خود را انتخاب کنید:"
+	reply := tgbotapi.NewMessage(chatID, text)
+	reply.ReplyMarkup = PaymentMethodSelectionKeyboard(enabledMethods)
+	b.api.Send(reply)
+}
+
+func (b *Bot) handleSupportMenu(chatID int64, isAdmin bool) {
+	supportText, _ := b.db.GetSetting("support_text")
+	if supportText == "" {
+		supportText = MsgContactSupportText
+	}
+	supportImage, _ := b.db.GetSetting("support_image")
+	if supportImage != "" {
+		reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(supportImage))
+		reply.Caption = supportText
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = SupportActionsKeyboard()
+		b.sendPhotoWithMarkdownFallback(chatID, reply)
+	} else {
+		reply := tgbotapi.NewMessage(chatID, supportText)
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = SupportActionsKeyboard()
+		b.sendChattableWithMarkdownFallback(chatID, reply)
+	}
+}
+
+func (b *Bot) handleClaimTrial(chatID int64, u *db.User, isAdmin bool) {
+	if !b.checkChannelGate(chatID) {
+		return
+	}
+	if !b.isTrialEnabled() {
+		b.sendSimpleMessage(chatID, "⚠️ در حال حاضر دریافت اشتراک تست رایگان غیرفعال است.")
+		return
+	}
+	if b.isTrialPhoneRequired() {
+		b.session.SetState(chatID, StateAwaitingTrialPhone)
+		reply := tgbotapi.NewMessage(chatID, "📱 جهت جلوگیری از سوءاستفاده و دریافت اشتراک تست رایگان، لطفاً با دکمه زیر شماره موبایل تلگرام خود را به اشتراک بگذارید:")
+		reply.ReplyMarkup = SharePhoneKeyboard()
+		b.api.Send(reply)
+		return
+	}
+	b.executeTrialClaim(chatID, u, isAdmin, "")
+}
+
+func (b *Bot) executeTrialClaim(chatID int64, u *db.User, isAdmin bool, phoneHash string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var userID int64
+	if u != nil {
+		userID = u.UserID
+	}
+	resp, err := b.client.ClaimTrial(ctx, &backend.ClaimTrialRequest{
+		UserID:     userID,
+		TelegramID: chatID,
+		BotID:      b.cfg.BotID,
+		PhoneHash:  phoneHash,
+	})
+	if err != nil {
+		reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		b.sendChattableWithMarkdownFallback(chatID, reply)
+		return
+	}
+
+	subLink := b.getSubscribeLink(resp.Token)
+	statusURL := b.getSubStatusPageURL(resp.Token)
+	expStr := time.UnixMilli(resp.ExpireTime).Format("2006-01-02 15:04")
+	txt := fmt.Sprintf("🎁 *اشتراک تست رایگان شما فعال شد!*\n\n• حجم: *%s*\n• انقضا: *%s*\n\nلینک اتصال:\n```\n%s\n```",
+		FormatTraffic(resp.Traffic), expStr, subLink)
+	kb := SubscriptionDetailKeyboardWithActions(resp.UserSubscribeID, false, false, 1, statusURL)
+
+	menuReset := tgbotapi.NewMessage(chatID, "✅ سرویس تست با موفقیت ساخته شد:")
+	menuReset.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+	b.api.Send(menuReset)
+	b.sendSubscriptionMessage(chatID, txt, subLink, kb)
+}
+
+func (b *Bot) handleServerStatus(chatID int64, u *db.User) {
+	if u == nil {
+		b.sendSimpleMessage(chatID, MsgGeneralError)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	subs, err := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 5)
+	if err != nil || subs == nil || len(subs.List) == 0 {
+		b.sendSimpleMessage(chatID, "📭 برای مشاهده وضعیت سرورهای خود ابتدا یک اشتراک یا تست دریافت کنید.")
+		return
+	}
+	conns, err := b.client.GetSubConnections(ctx, subs.List[0].ID)
+	if err != nil || conns == nil || len(conns.Servers) == 0 {
+		b.sendSimpleMessage(chatID, "⚠️ اطلاعات سرور در حال حاضر در دسترس نیست.")
+		return
+	}
+	var sb strings.Builder
+	sb.WriteString("📡 *وضعیت سرورهای اشتراک شما:*\n\n")
+	for _, srv := range conns.Servers {
+		dot := "🟢 آنلاین"
+		if !srv.Online {
+			dot = "🔴 آفلاین"
+		}
+		sb.WriteString(fmt.Sprintf("• %s — %s\n", escapeMarkdown(srv.Name), dot))
+	}
+	reply := tgbotapi.NewMessage(chatID, sb.String())
+	reply.ParseMode = tgbotapi.ModeMarkdown
+	b.sendChattableWithMarkdownFallback(chatID, reply)
 }
 
 func (b *Bot) checkChannelGate(chatID int64) bool {
@@ -671,13 +805,79 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 				welcomeMsg.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
 			}
 		} else {
-			welcomeMsg.ReplyMarkup = MainMenuKeyboard(isAdmin)
+			welcomeMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 		}
 		b.api.Send(welcomeMsg)
 		return
 	}
 
 	switch sess.State {
+	case StateAwaitingTrialPhone:
+		if msg.Contact == nil || msg.Contact.UserID != chatID || strings.TrimSpace(msg.Contact.PhoneNumber) == "" {
+			reply := tgbotapi.NewMessage(chatID, "⚠️ لطفاً حتماً از طریق دکمه «📱 ارسال شماره موبایل» شماره حساب تلگرام خودتان را ارسال کنید:")
+			reply.ReplyMarkup = SharePhoneKeyboard()
+			b.api.Send(reply)
+			return
+		}
+		b.session.Clear(chatID)
+		b.executeTrialClaim(chatID, u, isAdmin, hashPhoneNumber(msg.Contact.PhoneNumber))
+		return
+
+	case StateAwaitingSupportTicket:
+		text := strings.TrimSpace(msg.Text)
+		if text == "" {
+			text = strings.TrimSpace(msg.Caption)
+		}
+		if text == "" && len(msg.Photo) == 0 {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً متن پیام یا تصویر خود را ارسال کنید:")
+			return
+		}
+		b.session.Clear(chatID)
+		userLabel := msg.From.FirstName
+		if msg.From.UserName != "" {
+			userLabel += " (@" + msg.From.UserName + ")"
+		}
+		adminMsg := fmt.Sprintf("📩 *پیام پشتیبانی جدید*\n\n• کاربر: %s\n• شناسه تلگرام: `%d`\n\n%s",
+			escapeMarkdown(userLabel), chatID, escapeMarkdown(text))
+		for _, adminID := range b.getAllAdminIDs() {
+			if len(msg.Photo) > 0 {
+				p := tgbotapi.NewPhoto(adminID, tgbotapi.FileID(msg.Photo[len(msg.Photo)-1].FileID))
+				p.Caption = adminMsg
+				p.ParseMode = tgbotapi.ModeMarkdown
+				p.ReplyMarkup = AdminReplyToUserKeyboard(chatID)
+				b.sendPhotoWithMarkdownFallback(adminID, p)
+			} else {
+				m := tgbotapi.NewMessage(adminID, adminMsg)
+				m.ParseMode = tgbotapi.ModeMarkdown
+				m.ReplyMarkup = AdminReplyToUserKeyboard(chatID)
+				b.sendChattableWithMarkdownFallback(adminID, m)
+			}
+		}
+		okReply := tgbotapi.NewMessage(chatID, "✅ پیام شما برای تیم پشتیبانی ارسال شد. به محض پاسخگویی به شما اطلاع داده می‌شود.")
+		okReply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		b.api.Send(okReply)
+		return
+
+	case StateAdminAwaitingSupportReply:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		replyText := strings.TrimSpace(msg.Text)
+		if replyText == "" {
+			b.sendSimpleMessage(chatID, "⚠️ متن پاسخ نمی‌تواند خالی باشد:")
+			return
+		}
+		targetChat := sess.ReplyTargetChatID
+		b.session.Clear(chatID)
+		userMsg := tgbotapi.NewMessage(targetChat, fmt.Sprintf("💬 *پاسخ پشتیبانی:*\n\n%s", escapeMarkdown(replyText)))
+		userMsg.ParseMode = tgbotapi.ModeMarkdown
+		b.sendChattableWithMarkdownFallback(targetChat, userMsg)
+		confirm := tgbotapi.NewMessage(chatID, fmt.Sprintf("✅ پاسخ شما برای کاربر `%d` ارسال شد.", targetChat))
+		confirm.ParseMode = tgbotapi.ModeMarkdown
+		confirm.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
+		b.api.Send(confirm)
+		return
 	// Client States
 	case StateAwaitingSubCustomName:
 		if !b.session.TryLock(chatID) {
@@ -687,7 +887,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 
 		customName := strings.TrimSpace(msg.Text)
 		if customName == "-" || customName == "" {
-			customName = fmt.Sprintf("%s %s", sess.PurchasingPlanName, time.Now().Format("2006-01-02"))
+			customName = fmt.Sprintf("%s %s-%04d", sess.PurchasingPlanName, time.Now().Format("2006-01-02"), time.Now().UnixNano()%10000)
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -703,6 +903,13 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		})
 		if err != nil {
 			log.Printf("CreateSubscription backend error: %v", err)
+			if backend.IsErrorCode(err, 60003) || strings.Contains(err.Error(), "already exists") {
+				reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+				reply.ParseMode = tgbotapi.ModeMarkdown
+				reply.ReplyMarkup = BackKeyboard()
+				b.api.Send(reply)
+				return
+			}
 			purchasingPlanID := sess.PurchasingPlanID
 			b.session.Clear(chatID)
 
@@ -738,7 +945,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 
 		successMsg := tgbotapi.NewMessage(chatID, MsgPurchaseSuccess)
 		successMsg.ParseMode = tgbotapi.ModeMarkdown
-		successMsg.ReplyMarkup = MainMenuKeyboard(isAdmin)
+		successMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 		b.api.Send(successMsg)
 
 		var targetItem *backend.SubscriptionItem
@@ -783,6 +990,61 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(msg.From))
 
 		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1, statusURL))
+
+	case StateAwaitingSubRename:
+		newName := strings.TrimSpace(msg.Text)
+		if newName == "" || len(newName) > 100 {
+			b.sendSimpleMessage(chatID, "⚠️ نام اشتراک باید بین ۱ تا ۱۰۰ کاراکتر باشد. مجدداً وارد کنید:")
+			return
+		}
+		subID := sess.RenameSubID
+		page := sess.RenamePage
+		if page < 1 {
+			page = 1
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		if err := b.client.UpdateUserSubscribe(ctx, &backend.UpdateUserSubscribeRequest{
+			UserSubscribeID: subID,
+			CustomName:      newName,
+		}); err != nil {
+			if backend.IsErrorCode(err, 60003) || strings.Contains(err.Error(), "already exists") {
+				reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+				reply.ParseMode = tgbotapi.ModeMarkdown
+				reply.ReplyMarkup = BackKeyboard()
+				b.api.Send(reply)
+				return
+			}
+			b.session.Clear(chatID)
+			reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
+			b.api.Send(reply)
+			return
+		}
+
+		b.session.Clear(chatID)
+		okMsg := tgbotapi.NewMessage(chatID, fmt.Sprintf("✅ نام اشتراک با موفقیت به *%s* تغییر یافت.", escapeMarkdown(newName)))
+		okMsg.ParseMode = tgbotapi.ModeMarkdown
+		okMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		b.sendChattableWithMarkdownFallback(chatID, okMsg)
+
+		if subs, sErr := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 100); sErr == nil && subs != nil {
+			for i, item := range subs.List {
+				if item.ID == subID {
+					nodes, _ := b.client.GetDownloadNodes(ctx, item.ID)
+					ps := analyzeDownloadNodes(nodes)
+					subLink := b.getSubscribeLink(item.Token)
+					statusURL := b.getSubStatusPageURL(item.Token)
+					text := BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(msg.From))
+					kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
+					b.sendSubscriptionMessage(chatID, text, subLink, kb)
+					return
+				}
+			}
+		}
 
 	case StateAwaitingGatewayAmount:
 		amountStr := strings.TrimSpace(msg.Text)
@@ -912,7 +1174,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 
 		successMsg := tgbotapi.NewMessage(chatID, userText)
 		successMsg.ParseMode = tgbotapi.ModeMarkdown
-		successMsg.ReplyMarkup = MainMenuKeyboard(isAdmin)
+		successMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 		b.api.Send(successMsg)
 
 		username := msg.From.UserName

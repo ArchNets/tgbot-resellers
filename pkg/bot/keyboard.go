@@ -11,28 +11,169 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
-func MainMenuKeyboard(isAdmin bool) tgbotapi.ReplyKeyboardMarkup {
-	rows := [][]tgbotapi.KeyboardButton{
-		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton(BtnBuyService),
-			tgbotapi.NewKeyboardButton(BtnMySubscriptions),
-		),
-		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton(BtnAccountInfo),
-			tgbotapi.NewKeyboardButton(BtnTopUpBalance),
-		),
-		tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton(BtnContactSupport),
-		),
+// TelegramKeyboardButton extends Bot API KeyboardButton with modern Bot API fields
+// (style, icon_custom_emoji_id) not yet present in tgbotapi v5.5.1.
+type TelegramKeyboardButton struct {
+	Text              string `json:"text"`
+	IconCustomEmojiID string `json:"icon_custom_emoji_id,omitempty"`
+	Style             string `json:"style,omitempty"`
+}
+
+// TelegramReplyKeyboardMarkup mirrors Telegram Bot API ReplyKeyboardMarkup including
+// is_persistent, resize_keyboard, one_time_keyboard, and input_field_placeholder.
+type TelegramReplyKeyboardMarkup struct {
+	Keyboard              [][]TelegramKeyboardButton `json:"keyboard"`
+	IsPersistent          bool                       `json:"is_persistent,omitempty"`
+	ResizeKeyboard        bool                       `json:"resize_keyboard,omitempty"`
+	OneTimeKeyboard       bool                       `json:"one_time_keyboard,omitempty"`
+	InputFieldPlaceholder string                     `json:"input_field_placeholder,omitempty"`
+}
+
+func MainMenuKeyboard(isAdmin bool) TelegramReplyKeyboardMarkup {
+	rows := [][]TelegramKeyboardButton{
+		{
+			{Text: BtnBuyService},
+			{Text: BtnMySubscriptions},
+		},
+		{
+			{Text: BtnAccountInfo},
+			{Text: BtnTopUpBalance},
+		},
+		{
+			{Text: BtnContactSupport},
+		},
 	}
 
 	if isAdmin {
-		rows = append(rows, tgbotapi.NewKeyboardButtonRow(
-			tgbotapi.NewKeyboardButton(BtnAdminPanel),
-		))
+		rows = append(rows, []TelegramKeyboardButton{
+			{Text: BtnAdminPanel},
+		})
 	}
 
-	return tgbotapi.NewReplyKeyboard(rows...)
+	return TelegramReplyKeyboardMarkup{
+		Keyboard:       rows,
+		ResizeKeyboard: true,
+	}
+}
+
+func MainMenuKeyboardFromLayout(isAdmin bool, layout [][]backend.BotMenuButton, trialEnabled bool, opts *backend.BotMenuOptions) TelegramReplyKeyboardMarkup {
+	resize := true
+	isPersistent := false
+	oneTime := false
+	placeholder := ""
+	if opts != nil {
+		resize = opts.ResizeKeyboard
+		isPersistent = opts.IsPersistent
+		oneTime = opts.OneTimeKeyboard
+		placeholder = strings.TrimSpace(opts.InputFieldPlaceholder)
+	}
+
+	if len(layout) == 0 {
+		rows := [][]TelegramKeyboardButton{
+			{
+				{Text: BtnBuyService},
+				{Text: BtnMySubscriptions},
+			},
+			{
+				{Text: BtnAccountInfo},
+				{Text: BtnTopUpBalance},
+			},
+		}
+		if trialEnabled {
+			rows = append(rows, []TelegramKeyboardButton{
+				{Text: BtnClaimTrial},
+				{Text: BtnContactSupport},
+			})
+		} else {
+			rows = append(rows, []TelegramKeyboardButton{
+				{Text: BtnContactSupport},
+			})
+		}
+		if isAdmin {
+			rows = append(rows, []TelegramKeyboardButton{
+				{Text: BtnAdminPanel},
+			})
+		}
+		return TelegramReplyKeyboardMarkup{
+			Keyboard:              rows,
+			ResizeKeyboard:        resize,
+			IsPersistent:          isPersistent,
+			OneTimeKeyboard:       oneTime,
+			InputFieldPlaceholder: placeholder,
+		}
+	}
+
+	var rows [][]TelegramKeyboardButton
+	for _, r := range layout {
+		var row []TelegramKeyboardButton
+		for _, btn := range r {
+			if !btn.Enabled || strings.TrimSpace(btn.Label) == "" {
+				continue
+			}
+			if btn.Action == "claim_trial" && !trialEnabled {
+				continue
+			}
+			tgBtn := TelegramKeyboardButton{
+				Text:              btn.Label,
+				Style:             btn.Style,
+				IconCustomEmojiID: strings.TrimSpace(btn.IconCustomEmojiID),
+			}
+			row = append(row, tgBtn)
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		return MainMenuKeyboard(isAdmin)
+	}
+	if isAdmin {
+		rows = append(rows, []TelegramKeyboardButton{
+			{Text: BtnAdminPanel},
+		})
+	}
+	return TelegramReplyKeyboardMarkup{
+		Keyboard:              rows,
+		ResizeKeyboard:        resize,
+		IsPersistent:          isPersistent,
+		OneTimeKeyboard:       oneTime,
+		InputFieldPlaceholder: placeholder,
+	}
+}
+
+func SharePhoneKeyboard() tgbotapi.ReplyKeyboardMarkup {
+	return tgbotapi.NewReplyKeyboard(
+		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButtonContact("📱 ارسال شماره موبایل جهت دریافت تست"),
+		),
+		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButton(BtnBack),
+		),
+	)
+}
+
+func AccountActionsKeyboard() tgbotapi.InlineKeyboardMarkup {
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("🧾 تاریخچه تراکنش‌ها و سفارش‌ها", "user_wallet_history"),
+		),
+	)
+}
+
+func SupportActionsKeyboard() tgbotapi.InlineKeyboardMarkup {
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("💬 ارسال پیام به پشتیبانی", "user_send_support"),
+		),
+	)
+}
+
+func AdminReplyToUserKeyboard(userChatID int64) tgbotapi.InlineKeyboardMarkup {
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("↩️ پاسخ به کاربر", fmt.Sprintf("admin_reply_user_%d", userChatID)),
+		),
+	)
 }
 
 func AdminMenuKeyboard(isOwner bool) tgbotapi.ReplyKeyboardMarkup {
@@ -398,7 +539,15 @@ func SubscriptionDetailKeyboardWithActions(subID int64, hasOpenVPN, hasWireGuard
 	}
 
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData("🔄 تمدید اشتراک", fmt.Sprintf("sub_renew_confirm_%d_%d", subID, backPage)),
+		tgbotapi.NewInlineKeyboardButtonData("📱 دستگاه‌ها و سرورها", fmt.Sprintf("sub_conns_%d_%d", subID, backPage)),
+		tgbotapi.NewInlineKeyboardButtonData("📊 مصرف ۷ روزه", fmt.Sprintf("sub_traffic_%d_%d", subID, backPage)),
+		tgbotapi.NewInlineKeyboardButtonData("📲 دانلود برنامه", fmt.Sprintf("sub_apps_%d_%d", subID, backPage)),
+	))
+
+	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData("🔄 تمدید", fmt.Sprintf("sub_renew_confirm_%d_%d", subID, backPage)),
+		tgbotapi.NewInlineKeyboardButtonData("➕ حجم اضافه", fmt.Sprintf("sub_addtraffic_confirm_%d_%d", subID, backPage)),
+		tgbotapi.NewInlineKeyboardButtonData("✏️ تغییر نام", fmt.Sprintf("sub_rename_%d_%d", subID, backPage)),
 		tgbotapi.NewInlineKeyboardButtonData("🔑 تغییر لینک", fmt.Sprintf("sub_reset_confirm_%d_%d", subID, backPage)),
 	))
 
@@ -417,6 +566,26 @@ func SubscriptionDetailKeyboardWithActions(subID int64, hasOpenVPN, hasWireGuard
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(backBtn))
 
 	return &tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func AppOSPickerKeyboard(subID int64, page int) tgbotapi.InlineKeyboardMarkup {
+	if page < 1 {
+		page = 1
+	}
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("🤖 Android", fmt.Sprintf("sub_apps_os_%d_%d_android", subID, page)),
+			tgbotapi.NewInlineKeyboardButtonData("🍎 iOS", fmt.Sprintf("sub_apps_os_%d_%d_ios", subID, page)),
+		),
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("🪟 Windows", fmt.Sprintf("sub_apps_os_%d_%d_windows", subID, page)),
+			tgbotapi.NewInlineKeyboardButtonData("💻 macOS", fmt.Sprintf("sub_apps_os_%d_%d_mac", subID, page)),
+			tgbotapi.NewInlineKeyboardButtonData("🐧 Linux", fmt.Sprintf("sub_apps_os_%d_%d_linux", subID, page)),
+		),
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت", fmt.Sprintf("sub_detail_%d_%d", subID, page)),
+		),
+	)
 }
 
 func SubscriptionActionConfirmKeyboard(actionPrefix string, subID int64, page int) tgbotapi.InlineKeyboardMarkup {
