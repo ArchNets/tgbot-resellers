@@ -1,7 +1,9 @@
 package bot
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,8 +13,101 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
+// TelegramInlineCopyText represents Telegram Bot API CopyTextButton.
+type TelegramInlineCopyText struct {
+	Text string `json:"text"`
+}
+
+// TelegramInlineDisabled represents Telegram Bot API DisabledButton.
+type TelegramInlineDisabled struct {
+	ShowAlert bool `json:"show_alert,omitempty"`
+}
+
+// TelegramInlineKeyboardButton extends Bot API InlineKeyboardButton with modern Bot API
+// fields (style, copy_text, icon_custom_emoji_id, disabled) not present in tgbotapi v5.5.1.
+type TelegramInlineKeyboardButton struct {
+	Text              string                  `json:"text"`
+	IconCustomEmojiID string                  `json:"icon_custom_emoji_id,omitempty"`
+	Style             string                  `json:"style,omitempty"`
+	URL               string                  `json:"url,omitempty"`
+	CallbackData      string                  `json:"callback_data,omitempty"`
+	CopyText          *TelegramInlineCopyText `json:"copy_text,omitempty"`
+	Disabled          *TelegramInlineDisabled `json:"disabled,omitempty"`
+}
+
+// TelegramInlineKeyboardMarkup mirrors Telegram Bot API InlineKeyboardMarkup.
+type TelegramInlineKeyboardMarkup struct {
+	InlineKeyboard [][]TelegramInlineKeyboardButton `json:"inline_keyboard"`
+}
+
+// customEditMessageText sends editMessageText with arbitrary ReplyMarkup JSON (including
+// Bot API fields like style, copy_text, icon_custom_emoji_id, disabled) and falls back
+// to plain text if Markdown parsing fails.
+func (b *Bot) editMessageTextWithCustomMarkup(chatID int64, messageID int, text string, parseMode string, markup interface{}) {
+	params := tgbotapi.Params{
+		"chat_id":    strconv.FormatInt(chatID, 10),
+		"message_id": strconv.Itoa(messageID),
+		"text":       text,
+	}
+	if parseMode != "" {
+		params["parse_mode"] = parseMode
+	}
+	if markup != nil {
+		if raw, err := json.Marshal(markup); err == nil {
+			params["reply_markup"] = string(raw)
+		}
+	}
+	if _, err := b.api.MakeRequest("editMessageText", params); err != nil && parseMode != "" {
+		delete(params, "parse_mode")
+		_, _ = b.api.MakeRequest("editMessageText", params)
+	}
+}
+
+func (b *Bot) editMessageReplyMarkupCustom(chatID int64, messageID int, markup interface{}) {
+	params := tgbotapi.Params{
+		"chat_id":    strconv.FormatInt(chatID, 10),
+		"message_id": strconv.Itoa(messageID),
+	}
+	if markup != nil {
+		if raw, err := json.Marshal(markup); err == nil {
+			params["reply_markup"] = string(raw)
+		}
+	}
+	_, _ = b.api.MakeRequest("editMessageReplyMarkup", params)
+}
+
+func inlineBtnData(text, data, style string) TelegramInlineKeyboardButton {
+	return TelegramInlineKeyboardButton{
+		Text:         text,
+		CallbackData: data,
+		Style:        style,
+	}
+}
+
+func inlineBtnURL(text, link, style string) TelegramInlineKeyboardButton {
+	return TelegramInlineKeyboardButton{
+		Text:  text,
+		URL:   link,
+		Style: style,
+	}
+}
+
+func inlineBtnCopy(text, copyValue, style string) TelegramInlineKeyboardButton {
+	return TelegramInlineKeyboardButton{
+		Text:     text,
+		CopyText: &TelegramInlineCopyText{Text: copyValue},
+		Style:    style,
+	}
+}
+
+func inlineBtnDisabled(text string) TelegramInlineKeyboardButton {
+	return TelegramInlineKeyboardButton{
+		Text:     text,
+		Disabled: &TelegramInlineDisabled{},
+	}
+}
+
 // TelegramKeyboardButton extends Bot API KeyboardButton with modern Bot API fields
-// (style, icon_custom_emoji_id) not yet present in tgbotapi v5.5.1.
 type TelegramKeyboardButton struct {
 	Text              string `json:"text"`
 	IconCustomEmojiID string `json:"icon_custom_emoji_id,omitempty"`
@@ -305,7 +400,7 @@ func PlansInlineKeyboard(plans []backend.ResellerSubscribePlan, tag string) tgbo
 	}
 }
 
-func PlanDetailKeyboard(planID int64, tag string) tgbotapi.InlineKeyboardMarkup {
+func PlanDetailKeyboard(planID int64, tag string) TelegramInlineKeyboardMarkup {
 	buyData := fmt.Sprintf("plan_buy_confirm_%d", planID)
 	backData := "back_to_tags"
 	if tag != "" {
@@ -313,30 +408,30 @@ func PlanDetailKeyboard(planID int64, tag string) tgbotapi.InlineKeyboardMarkup 
 		backData = fmt.Sprintf("select_tag_%s", tag)
 	}
 
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ خرید اشتراک", buyData),
-		),
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت", backData),
-		),
-	)
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{inlineBtnData("✅ خرید اشتراک", buyData, "success")},
+			{inlineBtnData("🔙 بازگشت", backData, "")},
+		},
+	}
 }
 
-func PurchaseConfirmKeyboard(planID int64, tag string) tgbotapi.InlineKeyboardMarkup {
+func PurchaseConfirmKeyboard(planID int64, tag string) TelegramInlineKeyboardMarkup {
 	cancelData := fmt.Sprintf("plan_detail_%d", planID)
 	if tag != "" {
 		cancelData = fmt.Sprintf("plan_detail_%d_%s", planID, tag)
 	}
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ بله، خرید", fmt.Sprintf("plan_buy_%d", planID)),
-			tgbotapi.NewInlineKeyboardButtonData("❌ انصراف", cancelData),
-		),
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت", cancelData),
-		),
-	)
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{
+				inlineBtnData("✅ بله، خرید", fmt.Sprintf("plan_buy_%d", planID), "success"),
+				inlineBtnData("❌ انصراف", cancelData, "danger"),
+			},
+			{
+				inlineBtnData("🔙 بازگشت", cancelData, ""),
+			},
+		},
+	}
 }
 
 type TagItem struct {
@@ -358,13 +453,15 @@ func TagsInlineKeyboard(tags []TagItem) tgbotapi.InlineKeyboardMarkup {
 	}
 }
 
-func AdminApprovalKeyboard(rechargeRequestID int64) tgbotapi.InlineKeyboardMarkup {
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ تأیید", fmt.Sprintf("admin_approve_%d", rechargeRequestID)),
-			tgbotapi.NewInlineKeyboardButtonData("❌ رد", fmt.Sprintf("admin_reject_%d", rechargeRequestID)),
-		),
-	)
+func AdminApprovalKeyboard(rechargeRequestID int64) TelegramInlineKeyboardMarkup {
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{
+				inlineBtnData("✅ تأیید", fmt.Sprintf("admin_approve_%d", rechargeRequestID), "success"),
+				inlineBtnData("❌ رد", fmt.Sprintf("admin_reject_%d", rechargeRequestID), "danger"),
+			},
+		},
+	}
 }
 
 func AdminPlansInlineKeyboard(plans []backend.ResellerSubscribePlan) tgbotapi.InlineKeyboardMarkup {
@@ -417,25 +514,29 @@ func AdminPoolsInlineKeyboard(pools []backend.ResellerPoolItem) tgbotapi.InlineK
 	return tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func AdminUserActionsKeyboard(userID int64, _ bool) tgbotapi.InlineKeyboardMarkup {
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("💰 شارژ / کسر موجودی", fmt.Sprintf("admin_user_balance_%d", userID)),
-		),
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ فعال‌سازی کاربر", fmt.Sprintf("admin_user_toggle_%d_true", userID)),
-			tgbotapi.NewInlineKeyboardButtonData("⛔ مسدودسازی کاربر", fmt.Sprintf("admin_user_toggle_%d_false", userID)),
-		),
-	)
+func AdminUserActionsKeyboard(userID int64, _ bool) TelegramInlineKeyboardMarkup {
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{
+				inlineBtnData("💰 شارژ / کسر موجودی", fmt.Sprintf("admin_user_balance_%d", userID), "primary"),
+			},
+			{
+				inlineBtnData("✅ فعال‌سازی کاربر", fmt.Sprintf("admin_user_toggle_%d_true", userID), "success"),
+				inlineBtnData("⛔ مسدودسازی کاربر", fmt.Sprintf("admin_user_toggle_%d_false", userID), "danger"),
+			},
+		},
+	}
 }
 
-func AdminBroadcastConfirmKeyboard() tgbotapi.InlineKeyboardMarkup {
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ ارسال به همه کاربران", "admin_broadcast_confirm"),
-			tgbotapi.NewInlineKeyboardButtonData("❌ لغو", "admin_broadcast_cancel"),
-		),
-	)
+func AdminBroadcastConfirmKeyboard() TelegramInlineKeyboardMarkup {
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{
+				inlineBtnData("✅ ارسال به همه کاربران", "admin_broadcast_confirm", "success"),
+				inlineBtnData("❌ لغو", "admin_broadcast_cancel", "danger"),
+			},
+		},
+	}
 }
 
 func getSubStatusEmojiAndLabel(item backend.SubscriptionItem, lang string) string {
@@ -468,39 +569,37 @@ func getSubStatusEmojiAndLabel(item backend.SubscriptionItem, lang string) strin
 	return fmt.Sprintf("🟢 %s — %s", item.GetName(), remStr)
 }
 
-func SubscriptionsListKeyboard(items []backend.SubscriptionItem, page int, totalPages int, lang string) tgbotapi.InlineKeyboardMarkup {
-	var rows [][]tgbotapi.InlineKeyboardButton
+func SubscriptionsListKeyboard(items []backend.SubscriptionItem, page int, totalPages int, lang string) TelegramInlineKeyboardMarkup {
+	var rows [][]TelegramInlineKeyboardButton
 	for _, item := range items {
 		label := getSubStatusEmojiAndLabel(item, lang)
-		btn := tgbotapi.NewInlineKeyboardButtonData(label, fmt.Sprintf("sub_detail_%d_%d", item.ID, page))
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(btn))
+		rows = append(rows, []TelegramInlineKeyboardButton{
+			inlineBtnData(label, fmt.Sprintf("sub_detail_%d_%d", item.ID, page), ""),
+		})
 	}
 
 	if totalPages > 1 {
-		var navRow []tgbotapi.InlineKeyboardButton
-
-		prevBtn := tgbotapi.NewInlineKeyboardButtonData("⛔", "subs_noop")
+		prevBtn := inlineBtnDisabled("⛔")
 		if page > 1 {
-			prevBtn = tgbotapi.NewInlineKeyboardButtonData("◀️", fmt.Sprintf("subs_page_%d", page-1))
+			prevBtn = inlineBtnData("◀️", fmt.Sprintf("subs_page_%d", page-1), "primary")
 		}
 
-		pageBtn := tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("صفحه %d/%d", page, totalPages), "subs_noop")
+		pageBtn := inlineBtnDisabled(fmt.Sprintf("صفحه %d/%d", page, totalPages))
 
-		nextBtn := tgbotapi.NewInlineKeyboardButtonData("⛔", "subs_noop")
+		nextBtn := inlineBtnDisabled("⛔")
 		if page < totalPages {
-			nextBtn = tgbotapi.NewInlineKeyboardButtonData("▶️", fmt.Sprintf("subs_page_%d", page+1))
+			nextBtn = inlineBtnData("▶️", fmt.Sprintf("subs_page_%d", page+1), "primary")
 		}
 
-		navRow = append(navRow, prevBtn, pageBtn, nextBtn)
-		rows = append(rows, navRow)
+		rows = append(rows, []TelegramInlineKeyboardButton{prevBtn, pageBtn, nextBtn})
 	}
 
-	return tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+	return TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func SubscriptionDetailKeyboard(subID int64, hasOpenVPN, hasWireGuard bool, page int) *tgbotapi.InlineKeyboardMarkup {
-	var rows [][]tgbotapi.InlineKeyboardButton
-	var protoRow []tgbotapi.InlineKeyboardButton
+func SubscriptionDetailKeyboard(subID int64, hasOpenVPN, hasWireGuard bool, page int) *TelegramInlineKeyboardMarkup {
+	var rows [][]TelegramInlineKeyboardButton
+	var protoRow []TelegramInlineKeyboardButton
 
 	backPage := page
 	if backPage < 1 {
@@ -508,64 +607,87 @@ func SubscriptionDetailKeyboard(subID int64, hasOpenVPN, hasWireGuard bool, page
 	}
 
 	if hasOpenVPN {
-		protoRow = append(protoRow, tgbotapi.NewInlineKeyboardButtonData("📥 OpenVPN", fmt.Sprintf("dl_ovpn_%d_%d", subID, backPage)))
+		protoRow = append(protoRow, inlineBtnData("📥 OpenVPN", fmt.Sprintf("dl_ovpn_%d_%d", subID, backPage), ""))
 	}
 	if hasWireGuard {
-		protoRow = append(protoRow, tgbotapi.NewInlineKeyboardButtonData("📥 WireGuard", fmt.Sprintf("dl_wg_%d_%d", subID, backPage)))
+		protoRow = append(protoRow, inlineBtnData("📥 WireGuard", fmt.Sprintf("dl_wg_%d_%d", subID, backPage), ""))
 	}
 
 	if len(protoRow) > 0 {
 		rows = append(rows, protoRow)
 	}
 
-	backBtn := tgbotapi.NewInlineKeyboardButtonData(Tr("fa", "back_to_list"), fmt.Sprintf("subs_page_%d", backPage))
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(backBtn))
+	rows = append(rows, []TelegramInlineKeyboardButton{
+		inlineBtnData(Tr("fa", "back_to_list"), fmt.Sprintf("subs_page_%d", backPage), ""),
+	})
 
-	return &tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+	return &TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func SubscriptionDetailKeyboardWithActions(subID int64, hasOpenVPN, hasWireGuard bool, page int, statusURL string) *tgbotapi.InlineKeyboardMarkup {
-	var rows [][]tgbotapi.InlineKeyboardButton
+func SubscriptionDetailKeyboardWithActions(subID int64, hasOpenVPN, hasWireGuard bool, page int, statusURL string, copySubLink ...string) *TelegramInlineKeyboardMarkup {
+	var rows [][]TelegramInlineKeyboardButton
 
 	backPage := page
 	if backPage < 1 {
 		backPage = 1
 	}
 
+	var topRow []TelegramInlineKeyboardButton
+	if len(copySubLink) > 0 && strings.TrimSpace(copySubLink[0]) != "" && len(copySubLink[0]) <= 256 {
+		topRow = append(topRow, inlineBtnCopy("📋 کپی لینک اشتراک", strings.TrimSpace(copySubLink[0]), "success"))
+	}
 	if strings.TrimSpace(statusURL) != "" {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonURL("🌐 صفحه وضعیت و کد QR", statusURL),
-		))
+		topRow = append(topRow, inlineBtnURL("🌐 صفحه وضعیت و کد QR", statusURL, "primary"))
+	}
+	if len(topRow) > 0 {
+		rows = append(rows, topRow)
 	}
 
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData("📱 دستگاه‌ها و سرورها", fmt.Sprintf("sub_conns_%d_%d", subID, backPage)),
-		tgbotapi.NewInlineKeyboardButtonData("📊 مصرف ۷ روزه", fmt.Sprintf("sub_traffic_%d_%d", subID, backPage)),
-		tgbotapi.NewInlineKeyboardButtonData("📲 دانلود برنامه", fmt.Sprintf("sub_apps_%d_%d", subID, backPage)),
-	))
+	rows = append(rows, []TelegramInlineKeyboardButton{
+		inlineBtnData("📱 دستگاه‌ها و سرورها", fmt.Sprintf("sub_conns_%d_%d", subID, backPage), ""),
+		inlineBtnData("📊 مصرف ۷ روزه", fmt.Sprintf("sub_traffic_%d_%d", subID, backPage), ""),
+		inlineBtnData("📲 دانلود برنامه", fmt.Sprintf("sub_apps_%d_%d", subID, backPage), ""),
+	})
 
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData("🔄 تمدید", fmt.Sprintf("sub_renew_confirm_%d_%d", subID, backPage)),
-		tgbotapi.NewInlineKeyboardButtonData("➕ حجم اضافه", fmt.Sprintf("sub_addtraffic_confirm_%d_%d", subID, backPage)),
-		tgbotapi.NewInlineKeyboardButtonData("✏️ تغییر نام", fmt.Sprintf("sub_rename_%d_%d", subID, backPage)),
-		tgbotapi.NewInlineKeyboardButtonData("🔑 تغییر لینک", fmt.Sprintf("sub_reset_confirm_%d_%d", subID, backPage)),
-	))
+	rows = append(rows, []TelegramInlineKeyboardButton{
+		inlineBtnData("🔄 تمدید", fmt.Sprintf("sub_renew_confirm_%d_%d", subID, backPage), "primary"),
+		inlineBtnData("➕ حجم اضافه", fmt.Sprintf("sub_addtraffic_confirm_%d_%d", subID, backPage), ""),
+		inlineBtnData("✏️ تغییر نام", fmt.Sprintf("sub_rename_%d_%d", subID, backPage), ""),
+		inlineBtnData("🔑 تغییر لینک", fmt.Sprintf("sub_reset_confirm_%d_%d", subID, backPage), "danger"),
+	})
 
-	var protoRow []tgbotapi.InlineKeyboardButton
+	var protoRow []TelegramInlineKeyboardButton
 	if hasOpenVPN {
-		protoRow = append(protoRow, tgbotapi.NewInlineKeyboardButtonData("📥 OpenVPN", fmt.Sprintf("dl_ovpn_%d_%d", subID, backPage)))
+		protoRow = append(protoRow, inlineBtnData("📥 OpenVPN", fmt.Sprintf("dl_ovpn_%d_%d", subID, backPage), ""))
 	}
 	if hasWireGuard {
-		protoRow = append(protoRow, tgbotapi.NewInlineKeyboardButtonData("📥 WireGuard / AWG", fmt.Sprintf("dl_wg_%d_%d", subID, backPage)))
+		protoRow = append(protoRow, inlineBtnData("📥 WireGuard / AWG", fmt.Sprintf("dl_wg_%d_%d", subID, backPage), ""))
 	}
 	if len(protoRow) > 0 {
 		rows = append(rows, protoRow)
 	}
 
-	backBtn := tgbotapi.NewInlineKeyboardButtonData(Tr("fa", "back_to_list"), fmt.Sprintf("subs_page_%d", backPage))
-	rows = append(rows, tgbotapi.NewInlineKeyboardRow(backBtn))
+	rows = append(rows, []TelegramInlineKeyboardButton{
+		inlineBtnData(Tr("fa", "back_to_list"), fmt.Sprintf("subs_page_%d", backPage), ""),
+	})
 
-	return &tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+	return &TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func CustomReplyInlineKeyboard(label string, link string, style string) *TelegramInlineKeyboardMarkup {
+	trimmedLink := strings.TrimSpace(link)
+	if trimmedLink == "" {
+		return nil
+	}
+	btnText := strings.TrimSpace(label)
+	if btnText == "" {
+		btnText = "🔗 باز کردن لینک"
+	}
+	return &TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{inlineBtnURL(btnText, trimmedLink, style)},
+		},
+	}
 }
 
 func AppOSPickerKeyboard(subID int64, page int) tgbotapi.InlineKeyboardMarkup {
@@ -588,16 +710,22 @@ func AppOSPickerKeyboard(subID int64, page int) tgbotapi.InlineKeyboardMarkup {
 	)
 }
 
-func SubscriptionActionConfirmKeyboard(actionPrefix string, subID int64, page int) tgbotapi.InlineKeyboardMarkup {
+func SubscriptionActionConfirmKeyboard(actionPrefix string, subID int64, page int) TelegramInlineKeyboardMarkup {
 	if page < 1 {
 		page = 1
 	}
-	return tgbotapi.NewInlineKeyboardMarkup(
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ تایید", fmt.Sprintf("%s_exec_%d_%d", actionPrefix, subID, page)),
-			tgbotapi.NewInlineKeyboardButtonData("❌ انصراف", fmt.Sprintf("sub_detail_%d_%d", subID, page)),
-		),
-	)
+	confirmStyle := "success"
+	if actionPrefix == "sub_reset" {
+		confirmStyle = "danger"
+	}
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{
+				inlineBtnData("✅ تایید", fmt.Sprintf("%s_exec_%d_%d", actionPrefix, subID, page), confirmStyle),
+				inlineBtnData("❌ انصراف", fmt.Sprintf("sub_detail_%d_%d", subID, page), "danger"),
+			},
+		},
+	}
 }
 
 func NodePickerKeyboard(subID int64, protocol string, nodes []backend.DownloadNode, page int) tgbotapi.InlineKeyboardMarkup {

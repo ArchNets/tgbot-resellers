@@ -460,7 +460,7 @@ func (b *Bot) getMaxTopupIRT() int64 {
 	return 25000000
 }
 
-func (b *Bot) sendSubscriptionMessage(chatID int64, text string, subLink string, replyMarkup *tgbotapi.InlineKeyboardMarkup) {
+func (b *Bot) sendSubscriptionMessage(chatID int64, text string, subLink string, replyMarkup *TelegramInlineKeyboardMarkup) {
 	qrEnabled := "on"
 	if b.db != nil {
 		if val, _ := b.db.GetSetting("qr_enabled"); val != "" {
@@ -941,10 +941,10 @@ func (b *Bot) getMainMenuKeyboard(isAdmin bool) TelegramReplyKeyboardMarkup {
 	return MainMenuKeyboardFromLayout(isAdmin, b.getMenuLayout(), b.isTrialEnabled(), b.getMenuOptions())
 }
 
-func (b *Bot) resolveMenuAction(text string) (action string, customText string) {
+func (b *Bot) resolveMenuAction(text string) (action string, customText string, btnURL string, btnStyle string, btnLabel string) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
-		return "", ""
+		return "", "", "", "", ""
 	}
 	for _, row := range b.getMenuLayout() {
 		for _, btn := range row {
@@ -952,28 +952,28 @@ func (b *Bot) resolveMenuAction(text string) (action string, customText string) 
 				continue
 			}
 			if strings.TrimSpace(btn.Label) == trimmed {
-				return btn.Action, btn.Text
+				return btn.Action, btn.Text, btn.URL, btn.Style, btn.Label
 			}
 		}
 	}
 	// Fallback to built-in default button labels so cached Telegram keyboards continue working
 	switch trimmed {
 	case BtnBuyService:
-		return "buy_service", ""
+		return "buy_service", "", "", "", ""
 	case BtnMySubscriptions:
-		return "my_subscriptions", ""
+		return "my_subscriptions", "", "", "", ""
 	case BtnAccountInfo:
-		return "account_info", ""
+		return "account_info", "", "", "", ""
 	case BtnTopUpBalance:
-		return "top_up_balance", ""
+		return "top_up_balance", "", "", "", ""
 	case BtnContactSupport:
-		return "contact_support", ""
+		return "contact_support", "", "", "", ""
 	case BtnClaimTrial:
-		return "claim_trial", ""
+		return "claim_trial", "", "", "", ""
 	case BtnServerStatus:
-		return "server_status", ""
+		return "server_status", "", "", "", ""
 	}
-	return "", ""
+	return "", "", "", "", ""
 }
 
 func hashPhoneNumber(phone string) string {

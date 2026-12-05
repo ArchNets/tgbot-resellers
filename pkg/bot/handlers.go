@@ -510,7 +510,7 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		b.api.Send(reply)
 
 	default:
-		if action, customText := b.resolveMenuAction(msg.Text); action != "" {
+		if action, customText, btnURL, btnStyle, btnLabel := b.resolveMenuAction(msg.Text); action != "" {
 			switch action {
 			case "buy_service":
 				b.handleBuyService(chatID)
@@ -536,11 +536,22 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 				reply.ReplyMarkup = BackKeyboard()
 				b.api.Send(reply)
 			case "custom_text":
-				if strings.TrimSpace(customText) != "" {
-					reply := tgbotapi.NewMessage(chatID, customText)
-					reply.ParseMode = tgbotapi.ModeMarkdown
-					reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
-					b.sendChattableWithMarkdownFallback(chatID, reply)
+				if strings.TrimSpace(customText) != "" || strings.TrimSpace(btnURL) != "" {
+					txt := strings.TrimSpace(customText)
+					if txt == "" {
+						txt = btnLabel
+					}
+					if inlineKb := CustomReplyInlineKeyboard(btnLabel, btnURL, btnStyle); inlineKb != nil {
+						reply := tgbotapi.NewMessage(chatID, txt)
+						reply.ParseMode = tgbotapi.ModeMarkdown
+						reply.ReplyMarkup = *inlineKb
+						b.sendChattableWithMarkdownFallback(chatID, reply)
+					} else {
+						reply := tgbotapi.NewMessage(chatID, txt)
+						reply.ParseMode = tgbotapi.ModeMarkdown
+						reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+						b.sendChattableWithMarkdownFallback(chatID, reply)
+					}
 				}
 				return
 			}
@@ -707,7 +718,7 @@ func (b *Bot) executeTrialClaim(chatID int64, u *db.User, isAdmin bool, phoneHas
 	expStr := time.UnixMilli(resp.ExpireTime).Format("2006-01-02 15:04")
 	txt := fmt.Sprintf("🎁 *اشتراک تست رایگان شما فعال شد!*\n\n• حجم: *%s*\n• انقضا: *%s*\n\nلینک اتصال:\n```\n%s\n```",
 		FormatTraffic(resp.Traffic), expStr, subLink)
-	kb := SubscriptionDetailKeyboardWithActions(resp.UserSubscribeID, false, false, 1, statusURL)
+	kb := SubscriptionDetailKeyboardWithActions(resp.UserSubscribeID, false, false, 1, statusURL, subLink)
 
 	menuReset := tgbotapi.NewMessage(chatID, "✅ سرویس تست با موفقیت ساخته شد:")
 	menuReset.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
@@ -989,7 +1000,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		statusURL := b.getSubStatusPageURL(targetItem.Token)
 		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(msg.From))
 
-		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1, statusURL))
+		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1, statusURL, subLink))
 
 	case StateAwaitingSubRename:
 		newName := strings.TrimSpace(msg.Text)
@@ -1039,7 +1050,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 					subLink := b.getSubscribeLink(item.Token)
 					statusURL := b.getSubStatusPageURL(item.Token)
 					text := BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(msg.From))
-					kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
+					kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
 					b.sendSubscriptionMessage(chatID, text, subLink, kb)
 					return
 				}
@@ -1854,10 +1865,7 @@ func (b *Bot) renderSubscriptionsListPage(chatID int64, messageID int, page int,
 	kb := SubscriptionsListKeyboard(resp.List, page, totalPages, lang)
 
 	if messageID > 0 {
-		editMsg := tgbotapi.NewEditMessageText(chatID, messageID, text)
-		editMsg.ParseMode = tgbotapi.ModeMarkdown
-		editMsg.ReplyMarkup = &kb
-		b.api.Send(editMsg)
+		b.editMessageTextWithCustomMarkup(chatID, messageID, text, tgbotapi.ModeMarkdown, kb)
 	} else {
 		msg := tgbotapi.NewMessage(chatID, text)
 		msg.ParseMode = tgbotapi.ModeMarkdown

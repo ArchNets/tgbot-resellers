@@ -176,7 +176,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		statusURL := b.getSubStatusPageURL(targetItem.Token)
 		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(cb.From))
 
-		kb := SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
+		kb := SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
 		b.sendSubscriptionMessage(chatID, text, subLink, kb)
 		return
 	}
@@ -247,7 +247,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 						subLink := b.getSubscribeLink(item.Token)
 						statusURL := b.getSubStatusPageURL(item.Token)
 						text := "✅ *تمدید اشتراک با موفقیت انجام شد!*\n\n" + BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(cb.From))
-						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
+						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
 						b.sendSubscriptionMessage(chatID, text, subLink, kb)
 						return
 					}
@@ -313,7 +313,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		b.answerCallback(cb.ID, "✅ لینک جدید ساخته شد!", false)
 		newLink := b.getSubscribeLink(resetResp.Token)
 		statusURL := b.getSubStatusPageURL(resetResp.Token)
-		kb := SubscriptionDetailKeyboardWithActions(subID, false, false, page, statusURL)
+		kb := SubscriptionDetailKeyboardWithActions(subID, false, false, page, statusURL, newLink)
 		txt := fmt.Sprintf("🔑 *لینک اشتراک جدید با موفقیت ساخته شد!*\n\nلینک قبلی غیرفعال گردید. لینک جدید:\n```\n%s\n```", newLink)
 		b.sendSubscriptionMessage(chatID, txt, newLink, kb)
 		return
@@ -784,11 +784,8 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 			FormatUserBalance(getUserBalance(userRegisterResp), rate),
 		)
 
-		editMsg := tgbotapi.NewEditMessageText(chatID, cb.Message.MessageID, text)
-		editMsg.ParseMode = tgbotapi.ModeMarkdown
 		markup := PlanDetailKeyboard(selectedPlan.ID, tag)
-		editMsg.ReplyMarkup = &markup
-		b.api.Send(editMsg)
+		b.editMessageTextWithCustomMarkup(chatID, cb.Message.MessageID, text, tgbotapi.ModeMarkdown, markup)
 		return
 	}
 
@@ -836,11 +833,8 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 			FormatMoney(selectedPlan.UnitPrice),
 		)
 
-		editMsg := tgbotapi.NewEditMessageText(chatID, cb.Message.MessageID, text)
-		editMsg.ParseMode = tgbotapi.ModeMarkdown
 		markup := PurchaseConfirmKeyboard(selectedPlan.ID, tag)
-		editMsg.ReplyMarkup = &markup
-		b.api.Send(editMsg)
+		b.editMessageTextWithCustomMarkup(chatID, cb.Message.MessageID, text, tgbotapi.ModeMarkdown, markup)
 		return
 	}
 
@@ -1359,8 +1353,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 			statusLabel = "مسدود"
 		}
 		b.answerCallback(cb.ID, fmt.Sprintf("✅ کاربر %s شد.", statusLabel), false)
-		editKb := tgbotapi.NewEditMessageReplyMarkup(chatID, cb.Message.MessageID, AdminUserActionsKeyboard(uid, enable))
-		b.api.Send(editKb)
+		b.editMessageReplyMarkupCustom(chatID, cb.Message.MessageID, AdminUserActionsKeyboard(uid, enable))
 		return
 	}
 

@@ -324,7 +324,7 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 						{"action": "claim_trial", "label": "🎁 Free Test", "enabled": true, "style": "success"}
 					],
 					[
-						{"action": "custom_text", "label": "📚 Guide", "enabled": true, "text": "Use Sing-Box", "style": "danger"}
+						{"action": "custom_text", "label": "📚 Guide", "enabled": true, "text": "Use Sing-Box", "style": "danger", "url": "https://t.me/archnet_support"}
 					]
 				],
 				"menu_options": {
@@ -355,16 +355,16 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 		t.Fatalf("expected trial_enabled and trial_require_phone true")
 	}
 
-	act, customTxt := bot.resolveMenuAction("📚 Guide")
-	if act != "custom_text" || customTxt != "Use Sing-Box" {
-		t.Fatalf("unexpected resolved custom_text action: %q, %q", act, customTxt)
+	act, customTxt, btnURL, btnStyle, _ := bot.resolveMenuAction("📚 Guide")
+	if act != "custom_text" || customTxt != "Use Sing-Box" || btnURL != "https://t.me/archnet_support" || btnStyle != "danger" {
+		t.Fatalf("unexpected resolved custom_text action: %q, %q, %q, %q", act, customTxt, btnURL, btnStyle)
 	}
-	act2, _ := bot.resolveMenuAction("🛍️ Store")
+	act2, _, _, _, _ := bot.resolveMenuAction("🛍️ Store")
 	if act2 != "buy_service" {
 		t.Fatalf("expected buy_service, got %q", act2)
 	}
 	// Legacy fallback label still resolves
-	act3, _ := bot.resolveMenuAction(BtnMySubscriptions)
+	act3, _, _, _, _ := bot.resolveMenuAction(BtnMySubscriptions)
 	if act3 != "my_subscriptions" {
 		t.Fatalf("expected fallback my_subscriptions, got %q", act3)
 	}
@@ -381,5 +381,22 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 	}
 	if !kb.ResizeKeyboard || !kb.IsPersistent || kb.OneTimeKeyboard || kb.InputFieldPlaceholder != "Choose an option..." {
 		t.Fatalf("unexpected menu options on reply keyboard: %+v", kb)
+	}
+
+	subKb := SubscriptionDetailKeyboardWithActions(42, false, false, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")
+	if len(subKb.InlineKeyboard) == 0 || len(subKb.InlineKeyboard[0]) != 2 {
+		t.Fatalf("expected copy_text + url buttons on top row, got %+v", subKb.InlineKeyboard)
+	}
+	if subKb.InlineKeyboard[0][0].CopyText == nil || subKb.InlineKeyboard[0][0].CopyText.Text != "https://sub.example.com/api/subscribe?token=tok" || subKb.InlineKeyboard[0][0].Style != "success" {
+		t.Fatalf("unexpected copy_text inline button: %+v", subKb.InlineKeyboard[0][0])
+	}
+	if subKb.InlineKeyboard[0][1].URL != "https://sub.example.com/sub/tok" || subKb.InlineKeyboard[0][1].Style != "primary" {
+		t.Fatalf("unexpected url inline button: %+v", subKb.InlineKeyboard[0][1])
+	}
+
+	listKb := SubscriptionsListKeyboard([]backend.SubscriptionItem{{ID: 1, Traffic: 1024}}, 1, 3, "fa")
+	navRow := listKb.InlineKeyboard[len(listKb.InlineKeyboard)-1]
+	if navRow[0].Disabled == nil || navRow[1].Disabled == nil || navRow[2].Style != "primary" {
+		t.Fatalf("unexpected pagination inline button states: %+v", navRow)
 	}
 }

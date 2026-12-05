@@ -278,6 +278,7 @@ type BotMenuButton struct {
 	Enabled           bool   `json:"enabled"`
 	Text              string `json:"text,omitempty"`
 	Style             string `json:"style,omitempty"`
+	URL               string `json:"url,omitempty"`
 	IconCustomEmojiID string `json:"icon_custom_emoji_id,omitempty"`
 }
 
