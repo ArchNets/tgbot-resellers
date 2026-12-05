@@ -428,6 +428,9 @@ func (c *Client) VerifyPairCode(ctx context.Context, code string, chatID int64) 
 		"code":    code,
 		"chat_id": chatID,
 	}
+	if c.botID > 0 {
+		reqData["bot_id"] = c.botID
+	}
 	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/hosting/bot/verify_pair_code", reqData)
 	if err != nil {
 		return nil, err
@@ -449,7 +452,11 @@ type GetBotAdminIDsResponse struct {
 }
 
 func (c *Client) GetBotAdminIDs(ctx context.Context) (*GetBotAdminIDsResponse, error) {
-	httpReq, err := c.newRequest(ctx, "GET", "/v1/reseller/hosting/bot/admin_ids", nil)
+	path := "/v1/reseller/hosting/bot/admin_ids"
+	if c.botID > 0 {
+		path = fmt.Sprintf("%s?bot_id=%d", path, c.botID)
+	}
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -553,4 +560,84 @@ func (c *Client) GetBotUsers(ctx context.Context, botID ...int64) ([]BotUserItem
 	}
 	return resp.List, nil
 }
+
+func (c *Client) GetResellerDashboard(ctx context.Context) (*ResellerDashboardResponse, error) {
+	httpReq, err := c.newRequest(ctx, "GET", "/v1/reseller/dashboard", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp ResellerDashboardResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) GetResellerSubscriptions(ctx context.Context) ([]ResellerPoolItem, error) {
+	httpReq, err := c.newRequest(ctx, "GET", "/v1/reseller/subscription/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp ResellerSubscriptionListResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return resp.List, nil
+}
+
+func (c *Client) RenewUserSubscribe(ctx context.Context, req *RenewUserSubscribeRequest) (*RenewUserSubscribeResponse, error) {
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/user/subscribe/renew", req)
+	if err != nil {
+		return nil, err
+	}
+	var resp RenewUserSubscribeResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) ResetUserSubscribeToken(ctx context.Context, subID int64) (*ResetUserSubscribeTokenResponse, error) {
+	req := map[string]int64{"user_subscribe_id": subID}
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/user/subscribe/reset_token", req)
+	if err != nil {
+		return nil, err
+	}
+	var resp ResetUserSubscribeTokenResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) GetAllUserSubscriptions(ctx context.Context, page, size int, search string, expiringWithinHours int64) (*AllUserSubscribeListResponse, error) {
+	path := fmt.Sprintf("/v1/reseller/user/subscribe/list?page=%d&size=%d", page, size)
+	if c.botID > 0 {
+		path = fmt.Sprintf("%s&bot_id=%d", path, c.botID)
+	}
+	if strings.TrimSpace(search) != "" {
+		path = fmt.Sprintf("%s&search=%s", path, url.QueryEscape(strings.TrimSpace(search)))
+	}
+	if expiringWithinHours > 0 {
+		path = fmt.Sprintf("%s&expiring_within_hours=%d", path, expiringWithinHours)
+	}
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp AllUserSubscribeListResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) UpdateResellerUser(ctx context.Context, req *UpdateResellerUserRequest) error {
+	httpReq, err := c.newRequest(ctx, "PUT", "/v1/reseller/user", req)
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
 

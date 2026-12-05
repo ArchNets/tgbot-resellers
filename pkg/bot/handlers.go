@@ -314,7 +314,7 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		b.session.Clear(chatID)
 		reply := tgbotapi.NewMessage(chatID, MsgAdminPanelWelcome)
 		reply.ParseMode = tgbotapi.ModeMarkdown
-		reply.ReplyMarkup = AdminMenuKeyboard(isOwner)
+		reply.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
 		b.api.Send(reply)
 
 	case BtnAdminCardSettings:
@@ -497,6 +497,76 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		reply := tgbotapi.NewMessage(chatID, MsgAdminSupportImgDeleted)
 		reply.ReplyMarkup = AdminSupportSettingsKeyboard()
 		b.api.Send(reply)
+
+	case BtnAdminStats:
+		if !isAdmin {
+			b.sendSimpleMessage(chatID, "⚠️ شما دسترسی به این بخش را ندارید.")
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		dash, dErr := b.client.GetResellerDashboard(ctx)
+		pools, pErr := b.client.GetResellerSubscriptions(ctx)
+		if dErr != nil || dash == nil {
+			b.sendSimpleMessage(chatID, FormatBackendError(dErr))
+			return
+		}
+		var sb strings.Builder
+		sb.WriteString("📊 *گزارش وضعیت پنل نمایندگی*\n\n")
+		sb.WriteString(fmt.Sprintf("• حجم کل استخرها: *%s*\n", FormatTraffic(dash.TrafficTotal)))
+		sb.WriteString(fmt.Sprintf("• حجم باقی‌مانده: *%s*\n", FormatTraffic(dash.TrafficRemaining)))
+		sb.WriteString(fmt.Sprintf("• حجم مصرف‌شده: *%s*\n", FormatTraffic(dash.TrafficUsed)))
+		userLim := "نامحدود"
+		if dash.UserLimit > 0 {
+			userLim = fmt.Sprintf("%d", dash.UserLimit)
+		}
+		sb.WriteString(fmt.Sprintf("• کاربران: *%d / %s*\n", dash.UserCount, userLim))
+		sb.WriteString(fmt.Sprintf("• اشتراک‌های فعال: *%d*\n", dash.ActiveClients))
+		sb.WriteString(fmt.Sprintf("• کاربران آنلاین: *%d*\n", dash.OnlineUsers))
+		if pErr == nil && len(pools) > 0 {
+			sb.WriteString("\n📦 *استخرهای فعال:*\n")
+			for _, p := range pools {
+				if p.Status != 1 {
+					continue
+				}
+				exp := "نامحدود"
+				if p.ExpireAt > 0 {
+					exp = time.Unix(p.ExpireAt, 0).Format("2006-01-02")
+				}
+				name := p.PackageName
+				if name == "" {
+					name = fmt.Sprintf("Pool #%d", p.ID)
+				}
+				sb.WriteString(fmt.Sprintf("- `#%d` %s: *%s* / %s (انقضا: %s)\n",
+					p.ID, escapeMarkdown(name), FormatTraffic(p.Traffic), FormatTraffic(p.TrafficTotal), exp))
+			}
+		}
+		reply := tgbotapi.NewMessage(chatID, sb.String())
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = AdminMenuKeyboard(isOwner)
+		b.sendChattableWithMarkdownFallback(chatID, reply)
+
+	case BtnAdminManageUser:
+		if !isAdmin {
+			b.sendSimpleMessage(chatID, "⚠️ شما دسترسی به این بخش را ندارید.")
+			return
+		}
+		reply := tgbotapi.NewMessage(chatID, "👤 *مدیریت کاربر*\n\nلطفاً شناسه عددی تلگرام یا شناسه کاربری سیستم (یا ایمیل/نام اشتراک) را ارسال کنید:")
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		b.session.SetState(chatID, StateAdminAwaitingUserLookup)
+
+	case BtnAdminBroadcast:
+		if !isOwner {
+			b.sendSimpleMessage(chatID, Tr(getLang(msg.From), "staff_owner_only"))
+			return
+		}
+		reply := tgbotapi.NewMessage(chatID, "📢 *ارسال پیام همگانی*\n\nمتن پیام مورد نظر خود را جهت ارسال به تمام کاربران ربات بنویسید:")
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		b.session.SetState(chatID, StateAdminAwaitingBroadcast)
 
 	case BtnAdminTagSettings, "🏷️ مدیریت نام دسته ها":
 		if !isAdmin {
@@ -709,9 +779,10 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		ps := analyzeDownloadNodes(nodes)
 
 		subLink := b.getSubscribeLink(targetItem.Token)
+		statusURL := b.getSubStatusPageURL(targetItem.Token)
 		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(msg.From))
 
-		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboard(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1))
+		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1, statusURL))
 
 	case StateAwaitingGatewayAmount:
 		amountStr := strings.TrimSpace(msg.Text)
@@ -721,7 +792,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			return
 		}
 
-		const maxTopupIRT int64 = 25000000 // Default 25 Million IRT / Toman
+		maxTopupIRT := b.getMaxTopupIRT()
 		if amount > maxTopupIRT {
 			b.sendSimpleMessage(chatID, fmt.Sprintf("⚠️ مبلغ وارد شده بیشتر از حداکثر سقف مجاز افزایش موجودی (%s تومان) است. لطفاً مبلغ کمتری وارد کنید.", FormatMoney(maxTopupIRT)))
 			return
@@ -765,7 +836,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			return
 		}
 
-		const maxTopupIRT int64 = 25000000 // Default 25 Million IRT / Toman
+		maxTopupIRT := b.getMaxTopupIRT()
 		if amount > maxTopupIRT {
 			b.sendSimpleMessage(chatID, fmt.Sprintf("⚠️ مبلغ وارد شده بیشتر از حداکثر سقف مجاز افزایش موجودی (%s تومان) است. لطفاً مبلغ کمتری وارد کنید.", FormatMoney(maxTopupIRT)))
 			return
@@ -1129,6 +1200,48 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		}
 
 		b.session.SetTempPlanName(chatID, name)
+		b.session.SetState(chatID, StateAdminAwaitingPlanTrafficGB)
+		b.sendSimpleMessage(chatID, MsgAdminAwaitingPlanTrafficGB)
+
+	case StateAdminAwaitingPlanTrafficGB:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		gbVal, err := strconv.ParseFloat(strings.TrimSpace(msg.Text), 64)
+		if err != nil || gbVal <= 0 {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً یک عدد معتبر بزرگتر از صفر (حجم به گیگابایت) وارد کنید:")
+			return
+		}
+		bytes := int64(gbVal * 1024 * 1024 * 1024)
+		b.session.SetTempPlanTrafficAndDuration(chatID, bytes, "", -1)
+		b.session.SetState(chatID, StateAdminAwaitingPlanDuration)
+		b.sendSimpleMessage(chatID, MsgAdminAwaitingPlanDuration)
+
+	case StateAdminAwaitingPlanDuration:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		unit := strings.TrimSpace(msg.Text)
+		if unit == "" {
+			unit = "month"
+		}
+		b.session.SetTempPlanTrafficAndDuration(chatID, 0, unit, -1)
+		b.session.SetState(chatID, StateAdminAwaitingPlanDeviceLimit)
+		b.sendSimpleMessage(chatID, MsgAdminAwaitingPlanDeviceLimit)
+
+	case StateAdminAwaitingPlanDeviceLimit:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		devLimit, err := strconv.ParseInt(strings.TrimSpace(msg.Text), 10, 64)
+		if err != nil || devLimit < 0 {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً عدد صحیح (0 برای نامحدود) وارد کنید:")
+			return
+		}
+		b.session.SetTempPlanTrafficAndDuration(chatID, 0, "", devLimit)
 		b.session.SetState(chatID, StateAdminAwaitingPlanPrice)
 		b.sendSimpleMessage(chatID, MsgAdminAwaitingPlanPrice)
 
@@ -1154,9 +1267,17 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			return
 		}
 		desc := strings.TrimSpace(msg.Text)
-		if desc == "" {
-			b.sendSimpleMessage(chatID, "⚠️ توضیحات نمی‌تواند خالی باشد. مجدداً وارد کنید:")
-			return
+		if desc == "-" {
+			desc = ""
+		}
+
+		trafficBytes := sess.TempPlanTrafficBytes
+		if trafficBytes <= 0 {
+			trafficBytes = 10 * 1024 * 1024 * 1024
+		}
+		unitTime := sess.TempPlanUnitTime
+		if unitTime == "" {
+			unitTime = "month"
 		}
 
 		req := &backend.CreateResellerSubscribeRequest{
@@ -1164,9 +1285,10 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			UnitPrice:              sess.TempPlanPrice,
 			Description:            desc,
 			ResellerSubscriptionID: int64(sess.TempPlanSubscribeID),
-			UnitTime:               "month",
-			Traffic:                10 * 1024 * 1024 * 1024, // 10GB default
-			DeviceLimit:            1,
+			BotID:                  b.cfg.BotID,
+			UnitTime:               unitTime,
+			Traffic:                trafficBytes,
+			DeviceLimit:            sess.TempPlanDeviceLimit,
 			Show:                   true,
 			Sell:                   true,
 		}
@@ -1177,7 +1299,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		err := b.client.CreateResellerSubscribe(ctx, req)
 		if err != nil {
 			log.Printf("Failed to save new plan to backend: %v", err)
-			b.sendSimpleMessage(chatID, MsgGeneralError)
+			b.sendSimpleMessage(chatID, FormatBackendError(err))
 		} else {
 			b.sendSimpleMessage(chatID, MsgAdminPlanAdded)
 		}
@@ -1189,8 +1311,112 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		reply := tgbotapi.NewMessage(chatID, MsgAdminPlansList)
 		reply.ParseMode = tgbotapi.ModeMarkdown
 		if apiResp != nil {
-			reply.ReplyMarkup = AdminPlansInlineKeyboard(apiResp.List)
+			var filtered []backend.ResellerSubscribePlan
+			for _, p := range apiResp.List {
+				if b.cfg.BotID > 0 && p.BotID > 0 && p.BotID != b.cfg.BotID {
+					continue
+				}
+				filtered = append(filtered, p)
+			}
+			reply.ReplyMarkup = AdminPlansInlineKeyboard(filtered)
 		}
+		b.api.Send(reply)
+
+	case StateAdminAwaitingUserLookup:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		query := strings.TrimSpace(msg.Text)
+		if query == "" {
+			b.sendSimpleMessage(chatID, "⚠️ مقدار جستجو نمی‌تواند خالی باشد:")
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		var targetUserID int64
+		if parsedID, pErr := strconv.ParseInt(query, 10, 64); pErr == nil && parsedID > 0 {
+			// Check local SQLite first by Telegram ID or backend User ID (never call RegisterUser so we don't auto-create)
+			if localU, _ := b.db.GetUser(parsedID); localU != nil {
+				targetUserID = localU.UserID
+			} else if localByID, _ := b.db.GetUserByBackendID(parsedID); localByID != nil {
+				targetUserID = localByID.UserID
+			}
+		}
+
+		subsResp, sErr := b.client.GetAllUserSubscriptions(ctx, 1, 10, query, 0)
+		if targetUserID == 0 && sErr == nil && subsResp != nil && len(subsResp.List) > 0 {
+			targetUserID = subsResp.List[0].UserID
+		}
+		if targetUserID == 0 {
+			if parsedID, pErr := strconv.ParseInt(query, 10, 64); pErr == nil && parsedID > 0 {
+				targetUserID = parsedID
+			} else {
+				b.sendSimpleMessage(chatID, "⚠️ کاربری با این مشخصات یافت نشد.")
+				return
+			}
+		}
+		userSubs, _ := b.client.GetUserSubscriptions(ctx, targetUserID, 1, 10)
+
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("👤 *اطلاعات کاربر `#%d`*\n", targetUserID))
+		if userSubs != nil {
+			sb.WriteString(fmt.Sprintf("• تعداد اشتراک‌ها: *%d*\n", userSubs.Total))
+			for _, sub := range userSubs.List {
+				used := sub.Download + sub.Upload
+				sb.WriteString(fmt.Sprintf("  - `%s` (%s / %s)\n", escapeMarkdown(sub.GetName()), FormatTraffic(used), FormatTraffic(sub.Traffic)))
+			}
+		}
+		b.session.Clear(chatID)
+		reply := tgbotapi.NewMessage(chatID, sb.String())
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = AdminUserActionsKeyboard(targetUserID, true)
+		b.sendChattableWithMarkdownFallback(chatID, reply)
+
+	case StateAdminAwaitingUserCreditAmount:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		amount, err := strconv.ParseInt(strings.TrimSpace(msg.Text), 10, 64)
+		if err != nil || amount == 0 {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً یک عدد غیرصفر (به تومان) وارد کنید:")
+			return
+		}
+		targetUID := sess.TargetUserID
+		b.session.Clear(chatID)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := b.client.UpdateUserBalance(ctx, &backend.BalanceUpdateRequest{
+			UserID: targetUID,
+			Amount: amount,
+			Reason: "Admin adjustment via Telegram bot",
+		}); err != nil {
+			b.sendSimpleMessage(chatID, FormatBackendError(err))
+			return
+		}
+		reply := tgbotapi.NewMessage(chatID, fmt.Sprintf("✅ موجودی کاربر `#%d` به مقدار `%s تومان` با موفقیت بروزرسانی شد.", targetUID, FormatMoney(amount)))
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
+		b.api.Send(reply)
+
+	case StateAdminAwaitingBroadcast:
+		if !b.isOwner(chatID) {
+			b.session.Clear(chatID)
+			return
+		}
+		txt := strings.TrimSpace(msg.Text)
+		if txt == "" {
+			b.sendSimpleMessage(chatID, "⚠️ متن پیام نمی‌تواند خالی باشد:")
+			return
+		}
+		b.session.SetBroadcastText(chatID, txt)
+		b.session.SetState(chatID, StateNone)
+		users, _ := b.db.GetAllUsers()
+		preview := fmt.Sprintf("📢 *پیش‌نمایش پیام همگانی* (ارسال به %d کاربر):\n\n%s", len(users), txt)
+		reply := tgbotapi.NewMessage(chatID, preview)
+		reply.ReplyMarkup = AdminBroadcastConfirmKeyboard()
 		b.api.Send(reply)
 
 	case StateAdminAwaitingWelcomeText:

@@ -175,6 +175,70 @@ func (b *Bot) checkExpiryReminders(ctx context.Context) {
 		return
 	}
 
+	// Prefer batched expiring subscription endpoint (avoids N+1 per-user requests)
+	page := 1
+	const pageSize = 100
+	for {
+		resp, err := b.client.GetAllUserSubscriptions(ctx, page, pageSize, "", 72)
+		if err != nil {
+			// Fallback to legacy per-user polling only if backend endpoint is unavailable
+			b.checkExpiryRemindersLegacy(ctx)
+			return
+		}
+		if resp == nil || len(resp.List) == 0 {
+			break
+		}
+
+		for _, item := range resp.List {
+			if item.ExpireTime <= 0 {
+				continue
+			}
+			rem := time.Until(time.Unix(item.ExpireTime/1000, 0))
+			if rem <= 0 {
+				continue
+			}
+
+			var tgID int64 = item.TelegramID
+			if tgID <= 0 {
+				if u, uErr := b.db.GetUserByBackendID(item.UserID); uErr == nil && u != nil {
+					tgID = u.TelegramID
+				}
+			}
+			if tgID <= 0 {
+				continue
+			}
+
+			subName := item.CustomName
+			if subName == "" {
+				subName = item.PlanName
+			}
+			userObj := &tgbotapi.User{ID: tgID}
+
+			if rem <= 24*time.Hour {
+				sent, err := b.db.IsReminderSent(item.ID, "1day")
+				if err == nil && !sent {
+					msgText := Tr(getLang(userObj), "expiry_reminder_1day", escapeMarkdown(subName))
+					b.sendSimpleMessage(tgID, msgText)
+					_ = b.db.SaveReminderSent(item.ID, "1day")
+				}
+			} else if rem <= 72*time.Hour {
+				sent, err := b.db.IsReminderSent(item.ID, "3days")
+				if err == nil && !sent {
+					msgText := Tr(getLang(userObj), "expiry_reminder_3days", escapeMarkdown(subName))
+					b.sendSimpleMessage(tgID, msgText)
+					_ = b.db.SaveReminderSent(item.ID, "3days")
+				}
+			}
+		}
+
+		if int64(page*pageSize) >= resp.Total {
+			break
+		}
+		page++
+	}
+}
+
+func (b *Bot) checkExpiryRemindersLegacy(ctx context.Context) {
 	users, err := b.db.GetAllUsers()
 	if err != nil || len(users) == 0 {
 		return
@@ -300,24 +364,33 @@ func parseFirstDomain(domainStr string) string {
 	return ""
 }
 
-func (b *Bot) getSubscribeLink(token string) string {
+func (b *Bot) resolveSubscribeDomainAndPath() (domain string, path string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	var domain, path string
-
-	// 1. Check local bot setting from SQLite (custom_sub_domain)
+	// 1. Check local bot setting from SQLite (custom_sub_domain) or synced effective_subscribe_domain
 	if b.db != nil {
 		if customDom, _ := b.db.GetSetting("custom_sub_domain"); strings.TrimSpace(customDom) != "" {
 			domain = parseFirstDomain(customDom)
 		}
+		if domain == "" {
+			if cachedDom, _ := b.db.GetSetting("effective_subscribe_domain"); strings.TrimSpace(cachedDom) != "" {
+				domain = parseFirstDomain(cachedDom)
+			}
+		}
+		if cachedPath, _ := b.db.GetSetting("subscribe_path"); strings.TrimSpace(cachedPath) != "" {
+			path = strings.TrimSpace(cachedPath)
+		}
 	}
 
-	// 2. Fetch reseller custom / effective domain from backend if not set locally
+	// 2. Fetch reseller custom / effective domain from backend if not cached yet
 	if domain == "" && b.client != nil {
 		resellerSubDom, err := b.client.GetResellerSubscribeDomain(ctx)
 		if err == nil && resellerSubDom != nil && resellerSubDom.EffectiveDomain != "" {
 			domain = parseFirstDomain(resellerSubDom.EffectiveDomain)
+			if b.db != nil && domain != "" {
+				_ = b.db.SetSetting("effective_subscribe_domain", domain)
+			}
 		}
 	}
 
@@ -357,14 +430,39 @@ func (b *Bot) getSubscribeLink(token string) string {
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
+	return domain, path
+}
 
+func (b *Bot) getSubscribeLink(token string) string {
+	domain, path := b.resolveSubscribeDomainAndPath()
 	return fmt.Sprintf("https://%s%s?token=%s", domain, path, url.QueryEscape(token))
 }
 
+func (b *Bot) getSubStatusPageURL(token string) string {
+	if strings.TrimSpace(token) == "" {
+		return ""
+	}
+	domain, _ := b.resolveSubscribeDomainAndPath()
+	return fmt.Sprintf("https://%s/sub/%s", domain, url.PathEscape(token))
+}
+
+func (b *Bot) getMaxTopupIRT() int64 {
+	if b.db != nil {
+		if val, _ := b.db.GetSetting("max_topup_irt"); strings.TrimSpace(val) != "" {
+			if parsed, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64); err == nil && parsed > 0 {
+				return parsed
+			}
+		}
+	}
+	return 25000000
+}
+
 func (b *Bot) sendSubscriptionMessage(chatID int64, text string, subLink string, replyMarkup *tgbotapi.InlineKeyboardMarkup) {
-	qrEnabled, _ := b.db.GetSetting("qr_enabled")
-	if qrEnabled == "" {
-		qrEnabled = "on"
+	qrEnabled := "on"
+	if b.db != nil {
+		if val, _ := b.db.GetSetting("qr_enabled"); val != "" {
+			qrEnabled = val
+		}
 	}
 
 	hasKeyboard := replyMarkup != nil && len(replyMarkup.InlineKeyboard) > 0
@@ -386,7 +484,13 @@ func (b *Bot) sendSubscriptionMessage(chatID int64, text string, subLink string,
 			if _, sendErr := b.api.Send(photoUpload); sendErr == nil {
 				return
 			} else {
-				log.Printf("sendSubscriptionMessage photo send failed for %d: %v", chatID, sendErr)
+				log.Printf("sendSubscriptionMessage photo markdown failed for %d (%v), retrying plain text", chatID, sendErr)
+				photoUpload.ParseMode = ""
+				if _, retryErr := b.api.Send(photoUpload); retryErr == nil {
+					return
+				} else {
+					log.Printf("sendSubscriptionMessage photo plain text fallback failed for %d: %v", chatID, retryErr)
+				}
 			}
 		}
 	}
@@ -397,7 +501,11 @@ func (b *Bot) sendSubscriptionMessage(chatID int64, text string, subLink string,
 		msg.ReplyMarkup = *replyMarkup
 	}
 	if _, err := b.api.Send(msg); err != nil {
-		log.Printf("sendSubscriptionMessage text message send failed for %d: %v", chatID, err)
+		log.Printf("sendSubscriptionMessage text markdown failed for %d (%v), retrying plain text", chatID, err)
+		msg.ParseMode = ""
+		if _, retryErr := b.api.Send(msg); retryErr != nil {
+			log.Printf("sendSubscriptionMessage text message fallback failed for %d: %v", chatID, retryErr)
+		}
 	}
 }
 
@@ -529,18 +637,33 @@ func (b *Bot) syncBotConfigFromServer(ctx context.Context) {
 		_ = b.db.SetSetting("reminders_enabled", "off")
 	}
 
-	// 2. Tag mappings
-	if cfg.TagMappings != nil {
-		for orig, disp := range cfg.TagMappings {
-			_ = b.db.SetTagMapping(orig, disp)
-		}
+	// 1b. Sync effective subscribe domain, path, and top-up limit
+	if cfg.EffectiveSubscribeDomain != "" {
+		_ = b.db.SetSetting("effective_subscribe_domain", cfg.EffectiveSubscribeDomain)
+	}
+	if cfg.SubscribePath != "" {
+		_ = b.db.SetSetting("subscribe_path", cfg.SubscribePath)
+	}
+	if cfg.MaxTopupIrt > 0 {
+		_ = b.db.SetSetting("max_topup_irt", strconv.FormatInt(cfg.MaxTopupIrt, 10))
 	}
 
-	// 3. Staff list
+	// 2. Tag mappings (full replacement so removals in panel propagate)
+	if cfg.TagMappings != nil {
+		_ = b.db.ReplaceTagMappings(cfg.TagMappings)
+	}
+
+	// 3. Staff list (full replacement so removals in panel propagate)
 	if cfg.StaffList != nil {
+		staffRows := make([]db.Staff, 0, len(cfg.StaffList))
 		for _, s := range cfg.StaffList {
-			_ = b.db.AddStaff(s.TelegramID, s.DisplayName)
+			staffRows = append(staffRows, db.Staff{
+				TelegramID:  s.TelegramID,
+				DisplayName: s.DisplayName,
+				AddedAt:     s.AddedAt,
+			})
 		}
+		_ = b.db.ReplaceStaff(staffRows)
 	}
 
 	log.Printf("[syncBotConfig] Successfully synced bot config from server (channel: %s, staff: %d, tags: %d)",

@@ -73,6 +73,9 @@ const (
 	MsgPlanDetail = `🛒 *پیش‌خرید اشتراک*
 
 • پلان: *%s*
+• حجم: *%s*
+• مدت: *%s*
+• محدودیت دستگاه: *%s*
 • قیمت: *%s* تومان
 • توضیحات: %s
 
@@ -129,6 +132,9 @@ const (
 	BtnAdminChannelGate    = "📢 کانال اجباری"
 	BtnAdminQRToggle       = "📱 تنظیمات QR کد"
 	BtnAdminReminderToggle = "⏰ یادآور انقضا"
+	BtnAdminStats          = "📊 آمار و پکیج‌ها"
+	BtnAdminManageUser     = "👤 مدیریت کاربر"
+	BtnAdminBroadcast      = "📢 ارسال همگانی"
 
 	// Payments & Recharge
 	MsgPaymentsUnavailable  = "payments_unavailable"
@@ -156,18 +162,27 @@ const (
 
 	MsgAdminPlansList = `📦 *لیست پلان‌های تعریف شده:*
 
-برای حذف یک پلان روی دکمه مربوطه کلیک کنید. جهت افزودن پلان جدید، دکمه افزودن پلان را بزنید.`
+برای نمایش/عدم نمایش روی دکمه 👁️/🚫 یا برای حذف روی ❌ کلیک کنید. جهت افزودن پلان جدید، دکمه افزودن پلان را بزنید.`
 
 	MsgAdminPlanDeleted = `✅ پلان با موفقیت حذف شد.`
 
 	MsgAdminAwaitingPlanSubscribeID = `➕ *افزودن پلان جدید*
 
-لطفاً شناسه پلان (subscribe_id مربوط به پنل اصلی) را وارد کنید:`
+لطفاً استخر منبع (پکیج نمایندگی) را انتخاب کنید یا شناسه آن را وارد نمایید:`
 
-	MsgAdminInvalidSubscribeID = `⚠️ خطا! شناسه پلان باید یک عدد معتبر باشد. مجدداً تلاش کنید:`
+	MsgAdminInvalidSubscribeID = `⚠️ خطا! شناسه استخر باید یک عدد معتبر باشد. مجدداً تلاش کنید:`
 
-	MsgAdminAwaitingPlanName = `✅ شناسه ثبت شد.
+	MsgAdminAwaitingPlanName = `✅ پکیج انتخاب شد.
 حالا نام پلان را وارد کنید (مثال: پلان برنزی - ۵۰ گیگ):`
+
+	MsgAdminAwaitingPlanTrafficGB = `✅ نام ثبت شد.
+حالا حجم پلان را *به گیگابایت* وارد کنید (مثال: 50):`
+
+	MsgAdminAwaitingPlanDuration = `✅ حجم ثبت شد.
+حالا مدت اعتبار پلان را وارد کنید (مثال: month، 3_month، year، day):`
+
+	MsgAdminAwaitingPlanDeviceLimit = `✅ مدت اعتبار ثبت شد.
+حالا حداکثر تعداد دستگاه همزمان را وارد کنید (0 برای نامحدود، مثلاً 2):`
 
 	MsgAdminAwaitingPlanPrice = `✅ نام ثبت شد.
 حالا قیمت پلان را *به تومان* وارد کنید (مثال: ۱۵۰۰۰۰):`
@@ -380,15 +395,37 @@ Please transfer your desired amount to the following card:
 	"select_node_prompt":        "📥 Please select the server to download the configuration file:",
 	"no_nodes_found":            "⚠️ No servers found for this protocol.",
 	"download_profile_error":    "❌ Error downloading configuration file from server.",
-	"ask_sub_custom_name":       "✏️ لطفاً یک نام برای این اشتراک وارد کنید (یا - برای نام پیش‌فرض):",
-	"remaining_traffic":         "%s باقی‌مانده",
-	"purchase_failed_try_again": "❌ خرید با خطا مواجه شد. لطفاً مجدداً تلاش کنید.",
-	"purchase_success_fallback": "خرید انجام شد ✅ — لینک اشتراک را از بخش «اشتراک‌های من» دریافت کنید.",
-	"subscriptions_list_title": "🔑 *اشتراک‌های شما (%d اشتراک):*",
-	"no_subscriptions_text":   "📭 شما هنوز هیچ اشتراکی ندارید.",
-	"buy_service_btn":         "🛒 خرید سرویس",
-	"sub_status_expired":      "منقضی شده",
-	"back_to_list":            "🔙 بازگشت به لیست",
+	"ask_sub_custom_name":       "✏️ Please enter a name for this subscription (or '-' for the default name):",
+	"remaining_traffic":         "%s remaining",
+	"purchase_failed_try_again": "❌ Purchase failed. Please try again.",
+	"purchase_success_fallback": "Purchase completed ✅ — find your subscription link under 'My Subscriptions'.",
+	"subscriptions_list_title":  "🔑 *Your Subscriptions (%d total):*",
+	"no_subscriptions_text":     "📭 You don't have any subscriptions yet.",
+	"buy_service_btn":           "🛒 Buy Service",
+	"sub_status_expired":        "Expired",
+	"back_to_list":              "🔙 Back to List",
+}
+
+func formatUnitTimeLabel(unitTime string) string {
+	switch strings.ToLower(strings.TrimSpace(unitTime)) {
+	case "day":
+		return "۱ روزه"
+	case "month":
+		return "۱ ماهه"
+	case "3_month", "quarter":
+		return "۳ ماهه"
+	case "6_month", "half_year":
+		return "۶ ماهه"
+	case "year":
+		return "۱ ساله"
+	case "nolimit", "one_time", "onetime":
+		return "بدون محدودیت زمانی"
+	default:
+		if strings.TrimSpace(unitTime) == "" {
+			return "—"
+		}
+		return unitTime
+	}
 }
 
 func getLang(from *tgbotapi.User) string {

@@ -329,6 +329,25 @@ func (db *DB) GetAllTagMappings() (map[string]string, error) {
 	return mappings, nil
 }
 
+// ReplaceTagMappings replaces all tag mappings atomically so deletions sync from the panel.
+func (db *DB) ReplaceTagMappings(mappings map[string]string) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec("DELETE FROM tag_mappings"); err != nil {
+		return err
+	}
+	for orig, disp := range mappings {
+		if _, err := tx.Exec("INSERT INTO tag_mappings (original_tag, display_tag) VALUES (?, ?)", orig, disp); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // User List
 func (db *DB) GetAllUsers() ([]User, error) {
 	rows, err := db.conn.Query("SELECT telegram_id, user_id, created_at FROM users")
@@ -400,6 +419,28 @@ func (db *DB) IsStaff(telegramID int64) (bool, error) {
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// ReplaceStaff replaces all staff entries atomically so removals in the panel sync cleanly.
+func (db *DB) ReplaceStaff(staffList []Staff) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec("DELETE FROM bot_staff"); err != nil {
+		return err
+	}
+	for _, s := range staffList {
+		if _, err := tx.Exec(
+			"INSERT INTO bot_staff (telegram_id, display_name, added_at) VALUES (?, ?, ?)",
+			s.TelegramID, s.DisplayName, s.AddedAt,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Recharge Notification Tracking

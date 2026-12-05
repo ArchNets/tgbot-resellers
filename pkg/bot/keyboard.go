@@ -38,6 +38,10 @@ func MainMenuKeyboard(isAdmin bool) tgbotapi.ReplyKeyboardMarkup {
 func AdminMenuKeyboard(isOwner bool) tgbotapi.ReplyKeyboardMarkup {
 	return tgbotapi.NewReplyKeyboard(
 		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButton(BtnAdminStats),
+			tgbotapi.NewKeyboardButton(BtnAdminManageUser),
+		),
+		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminCardSettings),
 			tgbotapi.NewKeyboardButton(BtnAdminPlansSettings),
 		),
@@ -47,6 +51,7 @@ func AdminMenuKeyboard(isOwner bool) tgbotapi.ReplyKeyboardMarkup {
 		),
 		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminTagSettings),
+			tgbotapi.NewKeyboardButton(BtnAdminBroadcast),
 		),
 		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminStaffSettings),
@@ -224,15 +229,23 @@ func AdminApprovalKeyboard(rechargeRequestID int64) tgbotapi.InlineKeyboardMarku
 func AdminPlansInlineKeyboard(plans []backend.ResellerSubscribePlan) tgbotapi.InlineKeyboardMarkup {
 	var rows [][]tgbotapi.InlineKeyboardButton
 	for _, plan := range plans {
+		eye := "👁️"
+		if !plan.Show {
+			eye = "🚫"
+		}
 		labelBtn := tgbotapi.NewInlineKeyboardButtonData(
-			fmt.Sprintf("%s (%s تومان)", plan.Name, FormatMoney(plan.UnitPrice)),
+			fmt.Sprintf("%s %s (%s ت)", eye, plan.Name, FormatMoney(plan.UnitPrice)),
 			"admin_plan_noop",
 		)
+		toggleBtn := tgbotapi.NewInlineKeyboardButtonData(
+			"🔄",
+			fmt.Sprintf("admin_plan_toggle_%d", plan.ID),
+		)
 		delBtn := tgbotapi.NewInlineKeyboardButtonData(
-			"❌ حذف",
+			"❌",
 			fmt.Sprintf("admin_plan_del_%d", plan.ID),
 		)
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(labelBtn, delBtn))
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(labelBtn, toggleBtn, delBtn))
 	}
 
 	addBtn := tgbotapi.NewInlineKeyboardButtonData(
@@ -244,6 +257,44 @@ func AdminPlansInlineKeyboard(plans []backend.ResellerSubscribePlan) tgbotapi.In
 	return tgbotapi.InlineKeyboardMarkup{
 		InlineKeyboard: rows,
 	}
+}
+
+func AdminPoolsInlineKeyboard(pools []backend.ResellerPoolItem) tgbotapi.InlineKeyboardMarkup {
+	var rows [][]tgbotapi.InlineKeyboardButton
+	for _, p := range pools {
+		if p.Status != 1 {
+			continue
+		}
+		label := fmt.Sprintf("#%d — %s (%s باقی‌مانده)", p.ID, p.PackageName, FormatTraffic(p.Traffic))
+		if strings.TrimSpace(p.PackageName) == "" {
+			label = fmt.Sprintf("استخر #%d (%s باقی‌مانده)", p.ID, FormatTraffic(p.Traffic))
+		}
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(label, fmt.Sprintf("admin_plan_pool_%d", p.ID)),
+		))
+	}
+	return tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func AdminUserActionsKeyboard(userID int64, _ bool) tgbotapi.InlineKeyboardMarkup {
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("💰 شارژ / کسر موجودی", fmt.Sprintf("admin_user_balance_%d", userID)),
+		),
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("✅ فعال‌سازی کاربر", fmt.Sprintf("admin_user_toggle_%d_true", userID)),
+			tgbotapi.NewInlineKeyboardButtonData("⛔ مسدودسازی کاربر", fmt.Sprintf("admin_user_toggle_%d_false", userID)),
+		),
+	)
+}
+
+func AdminBroadcastConfirmKeyboard() tgbotapi.InlineKeyboardMarkup {
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("✅ ارسال به همه کاربران", "admin_broadcast_confirm"),
+			tgbotapi.NewInlineKeyboardButtonData("❌ لغو", "admin_broadcast_cancel"),
+		),
+	)
 }
 
 func getSubStatusEmojiAndLabel(item backend.SubscriptionItem, lang string) string {
@@ -330,6 +381,54 @@ func SubscriptionDetailKeyboard(subID int64, hasOpenVPN, hasWireGuard bool, page
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(backBtn))
 
 	return &tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func SubscriptionDetailKeyboardWithActions(subID int64, hasOpenVPN, hasWireGuard bool, page int, statusURL string) *tgbotapi.InlineKeyboardMarkup {
+	var rows [][]tgbotapi.InlineKeyboardButton
+
+	backPage := page
+	if backPage < 1 {
+		backPage = 1
+	}
+
+	if strings.TrimSpace(statusURL) != "" {
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonURL("🌐 صفحه وضعیت و کد QR", statusURL),
+		))
+	}
+
+	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+		tgbotapi.NewInlineKeyboardButtonData("🔄 تمدید اشتراک", fmt.Sprintf("sub_renew_confirm_%d_%d", subID, backPage)),
+		tgbotapi.NewInlineKeyboardButtonData("🔑 تغییر لینک", fmt.Sprintf("sub_reset_confirm_%d_%d", subID, backPage)),
+	))
+
+	var protoRow []tgbotapi.InlineKeyboardButton
+	if hasOpenVPN {
+		protoRow = append(protoRow, tgbotapi.NewInlineKeyboardButtonData("📥 OpenVPN", fmt.Sprintf("dl_ovpn_%d_%d", subID, backPage)))
+	}
+	if hasWireGuard {
+		protoRow = append(protoRow, tgbotapi.NewInlineKeyboardButtonData("📥 WireGuard / AWG", fmt.Sprintf("dl_wg_%d_%d", subID, backPage)))
+	}
+	if len(protoRow) > 0 {
+		rows = append(rows, protoRow)
+	}
+
+	backBtn := tgbotapi.NewInlineKeyboardButtonData(Tr("fa", "back_to_list"), fmt.Sprintf("subs_page_%d", backPage))
+	rows = append(rows, tgbotapi.NewInlineKeyboardRow(backBtn))
+
+	return &tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func SubscriptionActionConfirmKeyboard(actionPrefix string, subID int64, page int) tgbotapi.InlineKeyboardMarkup {
+	if page < 1 {
+		page = 1
+	}
+	return tgbotapi.NewInlineKeyboardMarkup(
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("✅ تایید", fmt.Sprintf("%s_exec_%d_%d", actionPrefix, subID, page)),
+			tgbotapi.NewInlineKeyboardButtonData("❌ انصراف", fmt.Sprintf("sub_detail_%d_%d", subID, page)),
+		),
+	)
 }
 
 func NodePickerKeyboard(subID int64, protocol string, nodes []backend.DownloadNode, page int) tgbotapi.InlineKeyboardMarkup {

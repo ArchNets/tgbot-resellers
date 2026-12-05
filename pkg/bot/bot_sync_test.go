@@ -234,3 +234,73 @@ func TestFormatWelcomeMessage(t *testing.T) {
 		t.Fatalf("unexpected formatted welcome message: %q", custom)
 	}
 }
+
+func TestBot_SyncDeletionsAndDomainSettings(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if calls == 1 {
+			w.Write([]byte(`{
+				"code": 200,
+				"msg": "success",
+				"data": {
+					"bot_id": 7,
+					"effective_subscribe_domain": "sub.brand.com",
+					"subscribe_path": "/api/subscribe",
+					"max_topup_irt": 50000000,
+					"tag_mappings": {"DE": "Germany", "US": "USA"},
+					"staff_list": [{"telegram_id": 1001, "display_name": "Staff1", "added_at": 1700000000}, {"telegram_id": 1002, "display_name": "Staff2", "added_at": 1700000000}]
+				}
+			}`))
+		} else {
+			w.Write([]byte(`{
+				"code": 200,
+				"msg": "success",
+				"data": {
+					"bot_id": 7,
+					"effective_subscribe_domain": "sub.brand.com",
+					"subscribe_path": "/api/subscribe",
+					"max_topup_irt": 50000000,
+					"tag_mappings": {"DE": "Germany"},
+					"staff_list": [{"telegram_id": 1001, "display_name": "Staff1", "added_at": 1700000000}]
+				}
+			}`))
+		}
+	}))
+	defer server.Close()
+
+	sqliteDB, err := db.NewDB(filepath.Join(t.TempDir(), "sync_del.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqliteDB.Close()
+
+	bot := &Bot{
+		db:     sqliteDB,
+		client: backend.NewClient(server.URL, "rn_test_key", nil, false, 7),
+		cfg:    &config.Config{BotID: 7},
+	}
+
+	bot.syncBotConfigFromServer(context.Background())
+	if link := bot.getSubscribeLink("tok123"); link != "https://sub.brand.com/api/subscribe?token=tok123" {
+		t.Fatalf("unexpected subscribe link: %q", link)
+	}
+	if statusURL := bot.getSubStatusPageURL("tok123"); statusURL != "https://sub.brand.com/sub/tok123" {
+		t.Fatalf("unexpected status page URL: %q", statusURL)
+	}
+	if bot.getMaxTopupIRT() != 50000000 {
+		t.Fatalf("expected max_topup_irt 50000000, got %d", bot.getMaxTopupIRT())
+	}
+
+	// Second sync removes US tag and staff 1002
+	bot.syncBotConfigFromServer(context.Background())
+	tags, _ := sqliteDB.GetAllTagMappings()
+	if len(tags) != 1 || tags["US"] != "" {
+		t.Fatalf("expected US tag removed, got %+v", tags)
+	}
+	if isStaff2, _ := sqliteDB.IsStaff(1002); isStaff2 {
+		t.Fatalf("expected staff 1002 removed after sync")
+	}
+}

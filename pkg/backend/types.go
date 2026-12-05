@@ -273,16 +273,19 @@ type BotStaffItem struct {
 }
 
 type BotConfig struct {
-	BotID            int64             `json:"bot_id"`
-	WelcomeText      string            `json:"welcome_text"`
-	WelcomeImage     string            `json:"welcome_image"`
-	SupportText      string            `json:"support_text"`
-	SupportImage     string            `json:"support_image"`
-	RequiredChannel  string            `json:"required_channel"`
-	QREnabled        bool              `json:"qr_enabled"`
-	RemindersEnabled bool              `json:"reminders_enabled"`
-	TagMappings      map[string]string `json:"tag_mappings"`
-	StaffList        []BotStaffItem    `json:"staff_list"`
+	BotID                    int64             `json:"bot_id"`
+	WelcomeText              string            `json:"welcome_text"`
+	WelcomeImage             string            `json:"welcome_image"`
+	SupportText              string            `json:"support_text"`
+	SupportImage             string            `json:"support_image"`
+	RequiredChannel          string            `json:"required_channel"`
+	QREnabled                bool              `json:"qr_enabled"`
+	RemindersEnabled         bool              `json:"reminders_enabled"`
+	TagMappings              map[string]string `json:"tag_mappings"`
+	StaffList                []BotStaffItem    `json:"staff_list"`
+	EffectiveSubscribeDomain string            `json:"effective_subscribe_domain,omitempty"`
+	SubscribePath            string            `json:"subscribe_path,omitempty"`
+	MaxTopupIrt              int64             `json:"max_topup_irt,omitempty"`
 }
 
 type BotConfigUpdate struct {
@@ -340,3 +343,83 @@ type CustomerCheckoutResponse struct {
 	CheckoutURL string `json:"checkout_url"`
 	Platform    string `json:"platform"`
 }
+
+type ResellerDashboardResponse struct {
+	TrafficRemaining int64  `json:"traffic_remaining"`
+	TrafficTotal     int64  `json:"traffic_total"`
+	TrafficUsed      int64  `json:"traffic_used"`
+	UserCount        int64  `json:"user_count"`
+	UserLimit        int64  `json:"user_limit"`
+	ExpireAt         int64  `json:"expire_at"`
+	ActiveClients    int64  `json:"active_clients"`
+	OnlineUsers      int64  `json:"online_users"`
+	ApiKey           string `json:"api_key"`
+}
+
+type ResellerPoolItem struct {
+	ID           int64  `json:"id"`
+	PackageID    int64  `json:"package_id"`
+	PackageName  string `json:"package_name,omitempty"`
+	Traffic      int64  `json:"traffic"`
+	TrafficTotal int64  `json:"traffic_total"`
+	ExpireAt     int64  `json:"expire_at"`
+	Status       uint8  `json:"status"`
+}
+
+type ResellerSubscriptionListResponse struct {
+	List []ResellerPoolItem `json:"list"`
+}
+
+type RenewUserSubscribeRequest struct {
+	UserSubscribeID   int64 `json:"user_subscribe_id"`
+	SubscribeID       int64 `json:"subscribe_id,omitempty"`
+	ChargeFromBalance bool  `json:"charge_from_balance,omitempty"`
+	ResetTraffic      *bool `json:"reset_traffic,omitempty"`
+	AddTraffic        int64 `json:"add_traffic,omitempty"`
+	ExtendDays        int64 `json:"extend_days,omitempty"`
+}
+
+type RenewUserSubscribeResponse struct {
+	UserSubscribeID int64 `json:"user_subscribe_id"`
+	ExpireTime      int64 `json:"expire_time"`
+	Traffic         int64 `json:"traffic"`
+}
+
+type ResetUserSubscribeTokenResponse struct {
+	UserSubscribeID int64  `json:"user_subscribe_id"`
+	Token           string `json:"token"`
+}
+
+type ResellerClientSubscribeItem struct {
+	ID                     int64    `json:"id"`
+	UserID                 int64    `json:"user_id"`
+	CustomerLabel          string   `json:"customer_label,omitempty"`
+	TelegramID             int64    `json:"telegram_id,omitempty"`
+	SubscribeID            int64    `json:"subscribe_id"`
+	PlanName               string   `json:"plan_name,omitempty"`
+	CustomName             string   `json:"custom_name,omitempty"`
+	Traffic                int64    `json:"traffic"`
+	Download               int64    `json:"download"`
+	Upload                 int64    `json:"upload"`
+	Token                  string   `json:"token"`
+	StartTime              int64    `json:"start_time"`
+	ExpireTime             int64    `json:"expire_time"`
+	Status                 uint8    `json:"status"`
+	OnlineCount            int      `json:"online_count"`
+	ResellerSubscriptionID int64    `json:"reseller_subscription_id,omitempty"`
+	BotID                  int64    `json:"bot_id,omitempty"`
+	DeviceLimit            int64    `json:"device_limit,omitempty"`
+	SpeedLimit             int64    `json:"speed_limit,omitempty"`
+	NodeTags               []string `json:"node_tags,omitempty"`
+}
+
+type AllUserSubscribeListResponse struct {
+	Total int64                         `json:"total"`
+	List  []ResellerClientSubscribeItem `json:"list"`
+}
+
+type UpdateResellerUserRequest struct {
+	UserID int64 `json:"user_id"`
+	Enable *bool `json:"enable,omitempty"`
+}
+

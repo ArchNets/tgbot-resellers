@@ -173,10 +173,149 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		ps := analyzeDownloadNodes(nodes)
 
 		subLink := b.getSubscribeLink(targetItem.Token)
+		statusURL := b.getSubStatusPageURL(targetItem.Token)
 		text := BuildSubscriptionDetailText(b.db, targetItem, subLink, getLang(cb.From))
 
-		kb := SubscriptionDetailKeyboard(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, page)
+		kb := SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
 		b.sendSubscriptionMessage(chatID, text, subLink, kb)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_renew_confirm_") {
+		parts := strings.Split(data, "_") // sub_renew_confirm_<id>_<page>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		kb := SubscriptionActionConfirmKeyboard("sub_renew", subID, page)
+		msg := tgbotapi.NewMessage(chatID, "🔄 *تایید تمدید اشتراک*\n\nآیا می‌خواهید این اشتراک را با کسر هزینه از کیف پول تمدید کنید؟\n(حجم و تاریخ انقضای سرویس طبق پلان شما تمدید می‌شود.)")
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = kb
+		b.api.Send(msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_renew_exec_") {
+		if !b.session.TryLock(chatID) {
+			b.answerCallback(cb.ID, "درخواست شما در حال پردازش است...", true)
+			return
+		}
+		defer b.session.Unlock(chatID)
+
+		parts := strings.Split(data, "_") // sub_renew_exec_<id>_<page>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		renewResp, err := b.client.RenewUserSubscribe(ctx, &backend.RenewUserSubscribeRequest{
+			UserSubscribeID:   subID,
+			ChargeFromBalance: true,
+		})
+		if err != nil {
+			b.answerCallback(cb.ID, "❌ خطا در تمدید اشتراک", true)
+			reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			b.api.Send(reply)
+			return
+		}
+
+		b.answerCallback(cb.ID, "✅ تمدید با موفقیت انجام شد!", false)
+		u, _ := b.db.GetUser(chatID)
+		if u != nil {
+			if subs, sErr := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 100); sErr == nil && subs != nil {
+				for i, item := range subs.List {
+					if item.ID == renewResp.UserSubscribeID {
+						nodes, _ := b.client.GetDownloadNodes(ctx, item.ID)
+						ps := analyzeDownloadNodes(nodes)
+						subLink := b.getSubscribeLink(item.Token)
+						statusURL := b.getSubStatusPageURL(item.Token)
+						text := "✅ *تمدید اشتراک با موفقیت انجام شد!*\n\n" + BuildSubscriptionDetailText(b.db, &subs.List[i], subLink, getLang(cb.From))
+						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL)
+						b.sendSubscriptionMessage(chatID, text, subLink, kb)
+						return
+					}
+				}
+			}
+		}
+		b.sendSimpleMessage(chatID, "✅ اشتراک شما با موفقیت تمدید شد.")
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_reset_confirm_") {
+		parts := strings.Split(data, "_") // sub_reset_confirm_<id>_<page>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		kb := SubscriptionActionConfirmKeyboard("sub_reset", subID, page)
+		msg := tgbotapi.NewMessage(chatID, "🔑 *تایید تغییر لینک اشتراک*\n\nبا تغییر لینک، لینک و کلیدهای قبلی بلافاصله غیرفعال می‌شوند و باید لینک جدید را در برنامه خود وارد کنید.\nآیا مطمئن هستید؟")
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		msg.ReplyMarkup = kb
+		b.api.Send(msg)
+		return
+	}
+
+	if strings.HasPrefix(data, "sub_reset_exec_") {
+		if !b.session.TryLock(chatID) {
+			b.answerCallback(cb.ID, "درخواست شما در حال پردازش است...", true)
+			return
+		}
+		defer b.session.Unlock(chatID)
+
+		parts := strings.Split(data, "_") // sub_reset_exec_<id>_<page>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err := strconv.ParseInt(parts[3], 10, 64)
+		page, _ := strconv.Atoi(parts[4])
+		if err != nil || subID <= 0 {
+			b.answerCallback(cb.ID, "شناسه اشتراک نامعتبر است.", true)
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		resetResp, err := b.client.ResetUserSubscribeToken(ctx, subID)
+		if err != nil {
+			b.answerCallback(cb.ID, "❌ خطا در تغییر لینک", true)
+			reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			b.api.Send(reply)
+			return
+		}
+
+		b.answerCallback(cb.ID, "✅ لینک جدید ساخته شد!", false)
+		newLink := b.getSubscribeLink(resetResp.Token)
+		statusURL := b.getSubStatusPageURL(resetResp.Token)
+		kb := SubscriptionDetailKeyboardWithActions(subID, false, false, page, statusURL)
+		txt := fmt.Sprintf("🔑 *لینک اشتراک جدید با موفقیت ساخته شد!*\n\nلینک قبلی غیرفعال گردید. لینک جدید:\n```\n%s\n```", newLink)
+		b.sendSubscriptionMessage(chatID, txt, newLink, kb)
 		return
 	}
 
@@ -281,10 +420,21 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 
 		rate := b.rateMgr.GetRate(ctx, b.client)
 		b.answerCallback(cb.ID, "", false)
+		deviceLabel := "نامحدود"
+		if selectedPlan.DeviceLimit > 0 {
+			deviceLabel = fmt.Sprintf("%d دستگاه", selectedPlan.DeviceLimit)
+		}
+		desc := strings.TrimSpace(selectedPlan.Description)
+		if desc == "" {
+			desc = "—"
+		}
 		text := fmt.Sprintf(MsgPlanDetail,
 			escapeMarkdown(selectedPlan.Name),
+			FormatTraffic(selectedPlan.Traffic),
+			escapeMarkdown(formatUnitTimeLabel(selectedPlan.UnitTime)),
+			deviceLabel,
 			FormatMoney(selectedPlan.UnitPrice),
-			escapeMarkdown(selectedPlan.Description),
+			escapeMarkdown(desc),
 			FormatUserBalance(getUserBalance(userRegisterResp), rate),
 		)
 
@@ -616,12 +766,113 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		}
 		b.answerCallback(cb.ID, "", false)
 
-		// Ask admin to send subscribe_id
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		pools, err := b.client.GetResellerSubscriptions(ctx)
+		if err == nil && len(pools) > 0 {
+			kb := AdminPoolsInlineKeyboard(pools)
+			if len(kb.InlineKeyboard) > 0 {
+				reply := tgbotapi.NewMessage(chatID, MsgAdminAwaitingPlanSubscribeID)
+				reply.ParseMode = tgbotapi.ModeMarkdown
+				reply.ReplyMarkup = kb
+				b.api.Send(reply)
+				b.session.SetState(chatID, StateAdminAwaitingPlanSubscribeID)
+				return
+			}
+		}
+
+		// Fallback to manual pool ID entry
 		reply := tgbotapi.NewMessage(chatID, MsgAdminAwaitingPlanSubscribeID)
+		reply.ParseMode = tgbotapi.ModeMarkdown
 		reply.ReplyMarkup = BackKeyboard()
 		b.api.Send(reply)
 
 		b.session.SetState(chatID, StateAdminAwaitingPlanSubscribeID)
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_plan_pool_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		poolStr := strings.TrimPrefix(data, "admin_plan_pool_")
+		poolID, err := strconv.Atoi(poolStr)
+		if err != nil || poolID <= 0 {
+			b.answerCallback(cb.ID, "شناسه استخر معتبر نیست.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetTempPlanSubscribeID(chatID, poolID)
+		b.session.SetState(chatID, StateAdminAwaitingPlanName)
+		reply := tgbotapi.NewMessage(chatID, MsgAdminAwaitingPlanName)
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_plan_toggle_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		idStr := strings.TrimPrefix(data, "admin_plan_toggle_")
+		id, err := strconv.ParseInt(idStr, 10, 64)
+		if err != nil || id <= 0 {
+			b.answerCallback(cb.ID, "شناسه پلان معتبر نیست.", true)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		apiResp, err := b.client.GetResellerSubscribeList(ctx, 1, 100)
+		if err != nil || apiResp == nil {
+			b.answerCallback(cb.ID, "خطا در دریافت پلان‌ها.", true)
+			return
+		}
+		var target *backend.ResellerSubscribePlan
+		for i := range apiResp.List {
+			if apiResp.List[i].ID == id {
+				target = &apiResp.List[i]
+				break
+			}
+		}
+		if target == nil {
+			b.answerCallback(cb.ID, "پلان یافت نشد.", true)
+			return
+		}
+		newShow := !target.Show
+		err = b.client.UpdateResellerSubscribe(ctx, &backend.UpdateResellerSubscribeRequest{
+			ID:                     target.ID,
+			Name:                   target.Name,
+			Language:               target.Language,
+			Description:            target.Description,
+			UnitPrice:              target.UnitPrice,
+			UnitTime:               target.UnitTime,
+			Traffic:                target.Traffic,
+			SpeedLimit:             target.SpeedLimit,
+			DeviceLimit:            target.DeviceLimit,
+			ResellerSubscriptionID: target.ResellerSubscriptionID,
+			BotID:                  target.BotID,
+			Show:                   newShow,
+			Sell:                   target.Sell,
+		})
+		if err != nil {
+			b.answerCallback(cb.ID, "خطا در بروزرسانی وضعیت پلان.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "✅ وضعیت نمایش پلان تغییر کرد.", false)
+		updatedResp, _ := b.client.GetResellerSubscribeList(ctx, 1, 100)
+		if updatedResp != nil {
+			var filtered []backend.ResellerSubscribePlan
+			for _, p := range updatedResp.List {
+				if b.cfg.BotID > 0 && p.BotID > 0 && p.BotID != b.cfg.BotID {
+					continue
+				}
+				filtered = append(filtered, p)
+			}
+			editMsg := tgbotapi.NewEditMessageReplyMarkup(chatID, cb.Message.MessageID, AdminPlansInlineKeyboard(filtered))
+			b.api.Send(editMsg)
+		}
 		return
 	}
 
@@ -708,6 +959,112 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		staffList, _ := b.db.GetStaffList()
 		editMsg := tgbotapi.NewEditMessageReplyMarkup(chatID, cb.Message.MessageID, StaffInlineKeyboard(staffList))
 		b.api.Send(editMsg)
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_user_balance_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		idStr := strings.TrimPrefix(data, "admin_user_balance_")
+		uid, err := strconv.ParseInt(idStr, 10, 64)
+		if err != nil || uid <= 0 {
+			b.answerCallback(cb.ID, "شناسه کاربر نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetTargetUser(chatID, uid, 0)
+		b.session.SetState(chatID, StateAdminAwaitingUserCreditAmount)
+		reply := tgbotapi.NewMessage(chatID, fmt.Sprintf("💰 مبلغ تغییر موجودی برای کاربر `#%d` را به *تومان* وارد کنید:\n(عدد مثبت برای شارژ مثل `50000` و عدد منفی برای کسر مثل `-20000`)", uid))
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_user_toggle_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		parts := strings.Split(data, "_") // admin_user_toggle_<uid>_<true|false>
+		if len(parts) < 5 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		uid, err := strconv.ParseInt(parts[3], 10, 64)
+		enable := parts[4] == "true"
+		if err != nil || uid <= 0 {
+			b.answerCallback(cb.ID, "شناسه کاربر نامعتبر است.", true)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := b.client.UpdateResellerUser(ctx, &backend.UpdateResellerUserRequest{
+			UserID: uid,
+			Enable: &enable,
+		}); err != nil {
+			b.answerCallback(cb.ID, "❌ خطا در تغییر وضعیت کاربر", true)
+			return
+		}
+		statusLabel := "فعال"
+		if !enable {
+			statusLabel = "مسدود"
+		}
+		b.answerCallback(cb.ID, fmt.Sprintf("✅ کاربر %s شد.", statusLabel), false)
+		editKb := tgbotapi.NewEditMessageReplyMarkup(chatID, cb.Message.MessageID, AdminUserActionsKeyboard(uid, enable))
+		b.api.Send(editKb)
+		return
+	}
+
+	if data == "admin_broadcast_cancel" {
+		b.session.Clear(chatID)
+		b.answerCallback(cb.ID, "لغو شد.", false)
+		editMsg := tgbotapi.NewEditMessageText(chatID, cb.Message.MessageID, "❌ ارسال همگانی لغو شد.")
+		b.api.Send(editMsg)
+		return
+	}
+
+	if data == "admin_broadcast_confirm" {
+		if !b.isOwner(chatID) {
+			b.answerCallback(cb.ID, Tr(getLang(cb.From), "staff_owner_only"), true)
+			return
+		}
+		sess := b.session.Get(chatID)
+		text := strings.TrimSpace(sess.BroadcastText)
+		b.session.Clear(chatID)
+		if text == "" {
+			b.answerCallback(cb.ID, "متن پیام یافت نشد.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "در حال ارسال...", false)
+		users, err := b.db.GetAllUsers()
+		if err != nil || len(users) == 0 {
+			b.sendSimpleMessage(chatID, "⚠️ هیچ کاربری برای ارسال یافت نشد.")
+			return
+		}
+		go func(targetUsers []int64, body string, adminChat int64) {
+			sent, failed := 0, 0
+			for _, tgID := range targetUsers {
+				m := tgbotapi.NewMessage(tgID, body)
+				if _, sErr := b.api.Send(m); sErr != nil {
+					failed++
+				} else {
+					sent++
+				}
+				time.Sleep(40 * time.Millisecond)
+			}
+			b.sendSimpleMessage(adminChat, fmt.Sprintf("📢 ارسال همگانی تکمیل شد.\n✅ موفق: %d\n❌ ناموفق: %d", sent, failed))
+		}(func() []int64 {
+			ids := make([]int64, 0, len(users))
+			for _, u := range users {
+				if u.TelegramID > 0 {
+					ids = append(ids, u.TelegramID)
+				}
+			}
+			return ids
+		}(), text, chatID)
 		return
 	}
 }

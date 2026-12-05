@@ -17,17 +17,23 @@ const (
 	StateAdminAwaitingStaffAdd        UserState = "admin_awaiting_staff_add"
 	StateAdminAwaitingRejectReason    UserState = "admin_awaiting_reject_reason"
 	StateAdminAwaitingChannel         UserState = "admin_awaiting_channel"
-	StateAdminAwaitingPlanSubscribeID UserState = "admin_awaiting_plan_sub_id"
-	StateAdminAwaitingPlanName        UserState = "admin_awaiting_plan_name"
-	StateAdminAwaitingPlanPrice       UserState = "admin_awaiting_plan_price"
-	StateAdminAwaitingPlanDescription UserState = "admin_awaiting_plan_desc"
-	StateAdminAwaitingWelcomeText     UserState = "admin_awaiting_welcome_text"
-	StateAdminAwaitingWelcomeImage    UserState = "admin_awaiting_welcome_image"
-	StateAdminAwaitingSupportText     UserState = "admin_awaiting_support_text"
-	StateAdminAwaitingSupportImage    UserState = "admin_awaiting_support_image"
-	StateAdminAwaitingTagDisplayName  UserState = "admin_awaiting_tag_display_name"
-	StateAwaitingSubCustomName        UserState = "awaiting_sub_custom_name"
-	StateAwaitingGatewayAmount        UserState = "awaiting_gw_amount"
+	StateAdminAwaitingPlanSubscribeID  UserState = "admin_awaiting_plan_sub_id"
+	StateAdminAwaitingPlanName         UserState = "admin_awaiting_plan_name"
+	StateAdminAwaitingPlanTrafficGB    UserState = "admin_awaiting_plan_traffic_gb"
+	StateAdminAwaitingPlanDuration     UserState = "admin_awaiting_plan_duration"
+	StateAdminAwaitingPlanDeviceLimit  UserState = "admin_awaiting_plan_device_limit"
+	StateAdminAwaitingPlanPrice        UserState = "admin_awaiting_plan_price"
+	StateAdminAwaitingPlanDescription  UserState = "admin_awaiting_plan_desc"
+	StateAdminAwaitingWelcomeText      UserState = "admin_awaiting_welcome_text"
+	StateAdminAwaitingWelcomeImage     UserState = "admin_awaiting_welcome_image"
+	StateAdminAwaitingSupportText      UserState = "admin_awaiting_support_text"
+	StateAdminAwaitingSupportImage     UserState = "admin_awaiting_support_image"
+	StateAdminAwaitingTagDisplayName   UserState = "admin_awaiting_tag_display_name"
+	StateAdminAwaitingUserLookup       UserState = "admin_awaiting_user_lookup"
+	StateAdminAwaitingUserCreditAmount UserState = "admin_awaiting_user_credit_amount"
+	StateAdminAwaitingBroadcast        UserState = "admin_awaiting_broadcast"
+	StateAwaitingSubCustomName         UserState = "awaiting_sub_custom_name"
+	StateAwaitingGatewayAmount         UserState = "awaiting_gw_amount"
 )
 
 type Session struct {
@@ -40,7 +46,13 @@ type Session struct {
 	RejectOrderID           int64
 	TempPlanSubscribeID     int
 	TempPlanName            string
+	TempPlanTrafficBytes    int64
+	TempPlanUnitTime        string
+	TempPlanDeviceLimit     int64
 	TempPlanPrice           int64
+	TargetUserID            int64
+	TargetTelegramID        int64
+	BroadcastText           string
 	PurchasingPlanID        int64
 	PurchasingPlanName      string
 	PurchasingUnitTime      string
@@ -223,6 +235,48 @@ func (s *SessionManager) SetSelectedPayment(telegramID int64, paymentID int64, n
 	sess.SelectedPaymentID = paymentID
 	sess.SelectedPaymentName = name
 	sess.SelectedPaymentPlatform = platform
+}
+
+func (s *SessionManager) SetTempPlanTrafficAndDuration(telegramID int64, trafficBytes int64, unitTime string, deviceLimit int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	if trafficBytes > 0 {
+		sess.TempPlanTrafficBytes = trafficBytes
+	}
+	if unitTime != "" {
+		sess.TempPlanUnitTime = unitTime
+	}
+	if deviceLimit >= 0 {
+		sess.TempPlanDeviceLimit = deviceLimit
+	}
+}
+
+func (s *SessionManager) SetTargetUser(telegramID int64, userID, targetTgID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.TargetUserID = userID
+	sess.TargetTelegramID = targetTgID
+}
+
+func (s *SessionManager) SetBroadcastText(telegramID int64, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.BroadcastText = text
 }
 
 func (s *SessionManager) Clear(telegramID int64) {
