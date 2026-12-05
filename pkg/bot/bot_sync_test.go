@@ -328,6 +328,7 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 					]
 				],
 				"menu_options": {
+					"menu_mode": "inline_glass",
 					"resize_keyboard": true,
 					"is_persistent": true,
 					"one_time_keyboard": false,
@@ -381,6 +382,13 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 	}
 	if !kb.ResizeKeyboard || !kb.IsPersistent || kb.OneTimeKeyboard || kb.InputFieldPlaceholder != "Choose an option..." {
 		t.Fatalf("unexpected menu options on reply keyboard: %+v", kb)
+	}
+	if bot.getMenuMode() != "inline_glass" {
+		t.Fatalf("expected inline_glass menu mode, got %q", bot.getMenuMode())
+	}
+	glassKb := bot.getMainMenuInlineKeyboard(true)
+	if len(glassKb.InlineKeyboard) != 3 || glassKb.InlineKeyboard[0][0].CallbackData != "menu_btn_0_0" || glassKb.InlineKeyboard[2][0].CallbackData != "menu_admin_panel" {
+		t.Fatalf("unexpected glass inline menu keyboard: %+v", glassKb.InlineKeyboard)
 	}
 
 	subKb := SubscriptionDetailKeyboardWithActions(42, false, false, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")

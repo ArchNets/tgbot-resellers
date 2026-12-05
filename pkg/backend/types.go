@@ -283,6 +283,7 @@ type BotMenuButton struct {
 }
 
 type BotMenuOptions struct {
+	MenuMode              string `json:"menu_mode,omitempty"`
 	ResizeKeyboard        bool   `json:"resize_keyboard"`
 	IsPersistent          bool   `json:"is_persistent"`
 	OneTimeKeyboard       bool   `json:"one_time_keyboard"`

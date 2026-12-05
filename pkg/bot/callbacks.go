@@ -38,6 +38,40 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		return
 	}
 
+	if data == "menu_admin_panel" {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "⚠️ شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.Clear(chatID)
+		reply := tgbotapi.NewMessage(chatID, MsgAdminPanelWelcome)
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
+		b.api.Send(reply)
+		return
+	}
+
+	if strings.HasPrefix(data, "menu_btn_") {
+		parts := strings.Split(data, "_") // menu_btn_<row>_<col>
+		if len(parts) < 4 {
+			b.answerCallback(cb.ID, "", false)
+			return
+		}
+		rIdx, errR := strconv.Atoi(parts[2])
+		cIdx, errC := strconv.Atoi(parts[3])
+		layout := b.getEffectiveLayoutForActions()
+		if errR != nil || errC != nil || rIdx < 0 || rIdx >= len(layout) || cIdx < 0 || cIdx >= len(layout[rIdx]) {
+			b.answerCallback(cb.ID, "دکمه منقضی شده است؛ لطفاً /start را ارسال کنید.", true)
+			return
+		}
+		btn := layout[rIdx][cIdx]
+		b.answerCallback(cb.ID, "", false)
+		u, _ := b.db.GetUser(chatID)
+		b.executeMenuAction(chatID, u, cb.From, isAdmin, btn.Action, btn.Text, btn.URL, btn.Style, btn.Label)
+		return
+	}
+
 	if data == "back_to_tags" {
 		b.answerCallback(cb.ID, "", false)
 		b.renderTagsMenu(chatID, cb.Message.MessageID)

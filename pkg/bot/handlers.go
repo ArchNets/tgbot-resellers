@@ -168,20 +168,8 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 
 		welcomeText, _ := b.db.GetSetting("welcome_text")
 		welcomeText = formatWelcomeMessage(welcomeText, name)
-
 		welcomeImage, _ := b.db.GetSetting("welcome_image")
-		if welcomeImage != "" {
-			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(welcomeImage))
-			reply.Caption = welcomeText
-			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
-			b.sendPhotoWithMarkdownFallback(chatID, reply)
-		} else {
-			reply := tgbotapi.NewMessage(chatID, welcomeText)
-			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
-			b.sendChattableWithMarkdownFallback(chatID, reply)
-		}
+		b.sendWelcomeMenu(chatID, isAdmin, welcomeText, welcomeImage)
 
 	case BtnAccountInfo:
 		b.handleAccountInfo(chatID)
@@ -511,55 +499,64 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 
 	default:
 		if action, customText, btnURL, btnStyle, btnLabel := b.resolveMenuAction(msg.Text); action != "" {
-			switch action {
-			case "buy_service":
-				b.handleBuyService(chatID)
-			case "my_subscriptions":
-				if b.checkChannelGate(chatID) {
-					b.renderSubscriptionsListPage(chatID, 0, 1, msg.From)
-				}
-			case "account_info":
-				b.handleAccountInfo(chatID)
-			case "top_up_balance":
-				if b.checkChannelGate(chatID) {
-					b.handleTopUp(chatID, msg.From)
-				}
-			case "contact_support":
-				b.handleSupportMenu(chatID, isAdmin)
-			case "claim_trial":
-				b.handleClaimTrial(chatID, u, isAdmin)
-			case "server_status":
-				b.handleServerStatus(chatID, u)
-			case "support_ticket":
-				b.session.SetState(chatID, StateAwaitingSupportTicket)
-				reply := tgbotapi.NewMessage(chatID, "💬 پیام یا سوال خود را برای تیم پشتیبانی ارسال کنید:")
-				reply.ReplyMarkup = BackKeyboard()
-				b.api.Send(reply)
-			case "custom_text":
-				if strings.TrimSpace(customText) != "" || strings.TrimSpace(btnURL) != "" {
-					txt := strings.TrimSpace(customText)
-					if txt == "" {
-						txt = btnLabel
-					}
-					if inlineKb := CustomReplyInlineKeyboard(btnLabel, btnURL, btnStyle); inlineKb != nil {
-						reply := tgbotapi.NewMessage(chatID, txt)
-						reply.ParseMode = tgbotapi.ModeMarkdown
-						reply.ReplyMarkup = *inlineKb
-						b.sendChattableWithMarkdownFallback(chatID, reply)
-					} else {
-						reply := tgbotapi.NewMessage(chatID, txt)
-						reply.ParseMode = tgbotapi.ModeMarkdown
-						reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
-						b.sendChattableWithMarkdownFallback(chatID, reply)
-					}
-				}
-				return
-			}
+			b.executeMenuAction(chatID, u, msg.From, isAdmin, action, customText, btnURL, btnStyle, btnLabel)
 			return
 		}
 		reply := tgbotapi.NewMessage(chatID, "لطفاً یک گزینه از منوی زیر را انتخاب کنید:")
-		reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		if b.getMenuMode() == "inline_glass" {
+			reply.ReplyMarkup = b.getMainMenuInlineKeyboard(isAdmin)
+		} else {
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		}
 		b.api.Send(reply)
+	}
+}
+
+func (b *Bot) executeMenuAction(chatID int64, u *db.User, from *tgbotapi.User, isAdmin bool, action, customText, btnURL, btnStyle, btnLabel string) {
+	switch action {
+	case "buy_service":
+		b.handleBuyService(chatID)
+	case "my_subscriptions":
+		if b.checkChannelGate(chatID) {
+			b.renderSubscriptionsListPage(chatID, 0, 1, from)
+		}
+	case "account_info":
+		b.handleAccountInfo(chatID)
+	case "top_up_balance":
+		if b.checkChannelGate(chatID) {
+			b.handleTopUp(chatID, from)
+		}
+	case "contact_support":
+		b.handleSupportMenu(chatID, isAdmin)
+	case "claim_trial":
+		b.handleClaimTrial(chatID, u, isAdmin)
+	case "server_status":
+		b.handleServerStatus(chatID, u)
+	case "support_ticket":
+		b.session.SetState(chatID, StateAwaitingSupportTicket)
+		reply := tgbotapi.NewMessage(chatID, "💬 پیام یا سوال خود را برای تیم پشتیبانی ارسال کنید:")
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+	case "custom_text":
+		if strings.TrimSpace(customText) != "" || strings.TrimSpace(btnURL) != "" {
+			txt := strings.TrimSpace(customText)
+			if txt == "" {
+				txt = btnLabel
+			}
+			if inlineKb := CustomReplyInlineKeyboard(btnLabel, btnURL, btnStyle); inlineKb != nil {
+				reply := tgbotapi.NewMessage(chatID, txt)
+				reply.ParseMode = tgbotapi.ModeMarkdown
+				reply.ReplyMarkup = *inlineKb
+				b.sendChattableWithMarkdownFallback(chatID, reply)
+			} else {
+				reply := tgbotapi.NewMessage(chatID, txt)
+				reply.ParseMode = tgbotapi.ModeMarkdown
+				if b.getMenuMode() != "inline_glass" {
+					reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+				}
+				b.sendChattableWithMarkdownFallback(chatID, reply)
+			}
+		}
 	}
 }
 

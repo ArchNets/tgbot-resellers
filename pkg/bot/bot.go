@@ -937,8 +937,106 @@ func (b *Bot) getMenuOptions() *backend.BotMenuOptions {
 	return &opts
 }
 
+func (b *Bot) getMenuMode() string {
+	opts := b.getMenuOptions()
+	if opts == nil {
+		return "reply"
+	}
+	switch strings.ToLower(strings.TrimSpace(opts.MenuMode)) {
+	case "inline_glass":
+		return "inline_glass"
+	case "both":
+		return "both"
+	default:
+		return "reply"
+	}
+}
+
 func (b *Bot) getMainMenuKeyboard(isAdmin bool) TelegramReplyKeyboardMarkup {
 	return MainMenuKeyboardFromLayout(isAdmin, b.getMenuLayout(), b.isTrialEnabled(), b.getMenuOptions())
+}
+
+func (b *Bot) getMainMenuInlineKeyboard(isAdmin bool) TelegramInlineKeyboardMarkup {
+	return MainMenuInlineKeyboardFromLayout(isAdmin, b.getMenuLayout(), b.isTrialEnabled())
+}
+
+func (b *Bot) getEffectiveLayoutForActions() [][]backend.BotMenuButton {
+	layout := b.getMenuLayout()
+	if len(layout) > 0 {
+		return layout
+	}
+	defaultLayout := [][]backend.BotMenuButton{
+		{
+			{Action: "buy_service", Label: BtnBuyService, Enabled: true},
+			{Action: "my_subscriptions", Label: BtnMySubscriptions, Enabled: true},
+		},
+		{
+			{Action: "account_info", Label: BtnAccountInfo, Enabled: true},
+			{Action: "top_up_balance", Label: BtnTopUpBalance, Enabled: true},
+		},
+	}
+	if b.isTrialEnabled() {
+		defaultLayout = append(defaultLayout, []backend.BotMenuButton{
+			{Action: "claim_trial", Label: BtnClaimTrial, Enabled: true},
+			{Action: "contact_support", Label: BtnContactSupport, Enabled: true},
+		})
+	} else {
+		defaultLayout = append(defaultLayout, []backend.BotMenuButton{
+			{Action: "contact_support", Label: BtnContactSupport, Enabled: true},
+		})
+	}
+	return defaultLayout
+}
+
+func (b *Bot) sendWelcomeMenu(chatID int64, isAdmin bool, welcomeText string, welcomeImage string) {
+	mode := b.getMenuMode()
+	switch mode {
+	case "inline_glass":
+		// Remove any previously cached reply keyboard silently, then show glass inline menu
+		if welcomeImage != "" {
+			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(welcomeImage))
+			reply.Caption = welcomeText
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = b.getMainMenuInlineKeyboard(isAdmin)
+			b.sendPhotoWithMarkdownFallback(chatID, reply)
+		} else {
+			reply := tgbotapi.NewMessage(chatID, welcomeText)
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = b.getMainMenuInlineKeyboard(isAdmin)
+			b.sendChattableWithMarkdownFallback(chatID, reply)
+		}
+	case "both":
+		// Send reply keyboard on welcome and follow with glass inline buttons
+		if welcomeImage != "" {
+			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(welcomeImage))
+			reply.Caption = welcomeText
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+			b.sendPhotoWithMarkdownFallback(chatID, reply)
+		} else {
+			reply := tgbotapi.NewMessage(chatID, welcomeText)
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+			b.sendChattableWithMarkdownFallback(chatID, reply)
+		}
+		glassMsg := tgbotapi.NewMessage(chatID, "📱 *منوی سریع شیشه‌ای:*")
+		glassMsg.ParseMode = tgbotapi.ModeMarkdown
+		glassMsg.ReplyMarkup = b.getMainMenuInlineKeyboard(isAdmin)
+		b.sendChattableWithMarkdownFallback(chatID, glassMsg)
+	default:
+		if welcomeImage != "" {
+			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(welcomeImage))
+			reply.Caption = welcomeText
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+			b.sendPhotoWithMarkdownFallback(chatID, reply)
+		} else {
+			reply := tgbotapi.NewMessage(chatID, welcomeText)
+			reply.ParseMode = tgbotapi.ModeMarkdown
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+			b.sendChattableWithMarkdownFallback(chatID, reply)
+		}
+	}
 }
 
 func (b *Bot) resolveMenuAction(text string) (action string, customText string, btnURL string, btnStyle string, btnLabel string) {

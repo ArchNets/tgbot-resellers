@@ -674,6 +674,76 @@ func SubscriptionDetailKeyboardWithActions(subID int64, hasOpenVPN, hasWireGuard
 	return &TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
+// MainMenuInlineKeyboardFromLayout builds a "glass" inline keyboard attached to the welcome
+// message so users can tap buttons directly on the message bubble.
+func MainMenuInlineKeyboardFromLayout(isAdmin bool, layout [][]backend.BotMenuButton, trialEnabled bool) TelegramInlineKeyboardMarkup {
+	var rows [][]TelegramInlineKeyboardButton
+	if len(layout) == 0 {
+		layout = [][]backend.BotMenuButton{
+			{
+				{Action: "buy_service", Label: BtnBuyService, Enabled: true},
+				{Action: "my_subscriptions", Label: BtnMySubscriptions, Enabled: true},
+			},
+			{
+				{Action: "account_info", Label: BtnAccountInfo, Enabled: true},
+				{Action: "top_up_balance", Label: BtnTopUpBalance, Enabled: true},
+			},
+		}
+		if trialEnabled {
+			layout = append(layout, []backend.BotMenuButton{
+				{Action: "claim_trial", Label: BtnClaimTrial, Enabled: true},
+				{Action: "contact_support", Label: BtnContactSupport, Enabled: true},
+			})
+		} else {
+			layout = append(layout, []backend.BotMenuButton{
+				{Action: "contact_support", Label: BtnContactSupport, Enabled: true},
+			})
+		}
+	}
+
+	for rIdx, r := range layout {
+		var row []TelegramInlineKeyboardButton
+		for cIdx, btn := range r {
+			if !btn.Enabled || strings.TrimSpace(btn.Label) == "" {
+				continue
+			}
+			if btn.Action == "claim_trial" && !trialEnabled {
+				continue
+			}
+			if btn.Action == "custom_text" && strings.TrimSpace(btn.URL) != "" && strings.TrimSpace(btn.Text) == "" {
+				row = append(row, TelegramInlineKeyboardButton{
+					Text:              btn.Label,
+					URL:               strings.TrimSpace(btn.URL),
+					Style:             btn.Style,
+					IconCustomEmojiID: strings.TrimSpace(btn.IconCustomEmojiID),
+				})
+				continue
+			}
+			row = append(row, TelegramInlineKeyboardButton{
+				Text:              btn.Label,
+				CallbackData:      fmt.Sprintf("menu_btn_%d_%d", rIdx, cIdx),
+				Style:             btn.Style,
+				IconCustomEmojiID: strings.TrimSpace(btn.IconCustomEmojiID),
+			})
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+
+	if isAdmin {
+		rows = append(rows, []TelegramInlineKeyboardButton{
+			{
+				Text:         BtnAdminPanel,
+				CallbackData: "menu_admin_panel",
+				Style:        "primary",
+			},
+		})
+	}
+
+	return TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
 func CustomReplyInlineKeyboard(label string, link string, style string) *TelegramInlineKeyboardMarkup {
 	trimmedLink := strings.TrimSpace(link)
 	if trimmedLink == "" {
