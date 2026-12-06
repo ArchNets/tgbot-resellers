@@ -443,12 +443,7 @@ func formatUnitTimeLabel(unitTime string) string {
 	}
 }
 
-func getLang(from *tgbotapi.User) string {
-	if from != nil && from.LanguageCode != "" {
-		if strings.HasPrefix(strings.ToLower(from.LanguageCode), "en") {
-			return "en"
-		}
-	}
+func getLang(_ *tgbotapi.User) string {
 	return "fa"
 }
 

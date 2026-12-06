@@ -2048,6 +2048,16 @@ func (b *Bot) renderSubscriptionsListPage(chatID int64, messageID int, page int,
 		return
 	}
 
+	if b.cfg != nil && b.cfg.BotID > 0 {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		syncResp, syncErr := b.client.RegisterUser(syncCtx, &backend.UserRegisterRequest{TelegramID: chatID})
+		syncCancel()
+		if syncErr == nil && syncResp != nil && syncResp.UserID > 0 && syncResp.UserID != u.UserID {
+			u.UserID = syncResp.UserID
+			_ = b.db.SaveUser(u)
+		}
+	}
+
 	resp, err := b.client.GetUserSubscriptions(ctx, u.UserID, page, pageSize)
 	if err != nil {
 		log.Printf("Failed to get user subscriptions for %d (page %d): %v", u.UserID, page, err)
