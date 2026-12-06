@@ -676,6 +676,105 @@ func (c *Client) GetSubConnections(ctx context.Context, subID int64) (*SubConnec
 	return &resp, nil
 }
 
+func (c *Client) CreateResellerTicket(ctx context.Context, req *CreateResellerTicketRequest) (*CreateResellerTicketResponse, error) {
+	if req.BotID == 0 && c.botID > 0 {
+		req.BotID = c.botID
+	}
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/ticket", req)
+	if err != nil {
+		return nil, err
+	}
+	var resp CreateResellerTicketResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) CreateResellerTicketFollow(ctx context.Context, req *CreateResellerTicketFollowRequest) error {
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/ticket/follow", req)
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
+func (c *Client) GetResellerCoupons(ctx context.Context, page, size int, search string) (*GetResellerCouponListResponse, error) {
+	path := fmt.Sprintf("/v1/reseller/coupon/list?page=%d&size=%d&search=%s", page, size, url.QueryEscape(search))
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp GetResellerCouponListResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) CreateResellerCoupon(ctx context.Context, req *CreateResellerCouponRequest) error {
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/coupon", req)
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
+func (c *Client) UpdateResellerCoupon(ctx context.Context, req *UpdateResellerCouponRequest) error {
+	httpReq, err := c.newRequest(ctx, "PUT", "/v1/reseller/coupon", req)
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
+func (c *Client) DeleteResellerCoupon(ctx context.Context, id int64) error {
+	httpReq, err := c.newRequest(ctx, "DELETE", "/v1/reseller/coupon", map[string]int64{"id": id})
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
+func (c *Client) ValidateCoupon(ctx context.Context, req *ValidateCouponRequest) (*ValidateCouponResponse, error) {
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/coupon/validate", req)
+	if err != nil {
+		return nil, err
+	}
+	var resp ValidateCouponResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *Client) CreateAnnouncement(ctx context.Context, req *CreateAnnouncementRequest) error {
+	if req.BotID == 0 && c.botID > 0 {
+		req.BotID = c.botID
+	}
+	httpReq, err := c.newRequest(ctx, "POST", "/v1/reseller/announcement", req)
+	if err != nil {
+		return err
+	}
+	return c.do(httpReq, nil)
+}
+
+func (c *Client) GetSubscribeClients(ctx context.Context, tags []string) (*GetSubscribeClientResponse, error) {
+	path := "/v1/common/client"
+	if len(tags) > 0 {
+		path += "?tags=" + url.QueryEscape(strings.Join(tags, ","))
+	}
+	httpReq, err := c.newRequest(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp GetSubscribeClientResponse
+	if err := c.do(httpReq, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 func (c *Client) GetSubTrafficLogs(ctx context.Context, subID int64, days int) (*SubTrafficLogsResponse, error) {
 	path := fmt.Sprintf("/v1/reseller/user/subscribe/traffic_logs?id=%d&days=%d", subID, days)
 	httpReq, err := c.newRequest(ctx, "GET", path, nil)

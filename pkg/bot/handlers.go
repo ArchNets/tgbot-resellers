@@ -281,6 +281,23 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		}
 		b.pushBotConfigToBackend(&backend.BotConfigUpdate{RemindersEnabled: &remOn})
 
+	case BtnAdminCoupons:
+		if !isAdmin {
+			b.sendSimpleMessage(chatID, "⚠️ شما دسترسی به این بخش را ندارید.")
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cResp, err := b.client.GetResellerCoupons(ctx, 1, 50, "")
+		if err != nil || cResp == nil {
+			b.sendSimpleMessage(chatID, FormatBackendError(err))
+			return
+		}
+		reply := tgbotapi.NewMessage(chatID, "🎟️ *مدیریت کدهای تخفیف:*\n\nبرای تغییر وضعیت روی 🔄، برای حذف روی ❌ و برای ساخت کد جدید روی دکمه زیر کلیک کنید.")
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = AdminCouponsInlineKeyboard(cResp.List)
+		b.api.Send(reply)
+
 	case BtnAdminPlansSettings, "📦 مدیریت پلانها", "📦 مدیریت پلان ها":
 		if !isAdmin {
 			b.sendSimpleMessage(chatID, "⚠️ شما دسترسی به این بخش را ندارید.")
@@ -878,19 +895,44 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		if msg.From.UserName != "" {
 			userLabel += " (@" + msg.From.UserName + ")"
 		}
-		adminMsg := fmt.Sprintf("📩 *پیام پشتیبانی جدید*\n\n• کاربر: %s\n• شناسه تلگرام: `%d`\n\n%s",
-			escapeMarkdown(userLabel), chatID, escapeMarkdown(text))
+		var createdTicketID int64
+		tCtx, tCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		titleRunes := []rune(text)
+		title := text
+		if len(titleRunes) > 60 {
+			title = string(titleRunes[:60]) + "..."
+		}
+		if title == "" {
+			title = "Telegram Support Message"
+		}
+		tResp, tErr := b.client.CreateResellerTicket(tCtx, &backend.CreateResellerTicketRequest{
+			UserID:      u.UserID,
+			TelegramID:  chatID,
+			BotID:       b.cfg.BotID,
+			Title:       title,
+			Description: text,
+		})
+		tCancel()
+		if tErr == nil && tResp != nil {
+			createdTicketID = tResp.ID
+		}
+		ticketTag := ""
+		if createdTicketID > 0 {
+			ticketTag = fmt.Sprintf("\n• شماره تیکت: `#%d`", createdTicketID)
+		}
+		adminMsg := fmt.Sprintf("📩 *پیام پشتیبانی جدید*\n\n• کاربر: %s\n• شناسه تلگرام: `%d`%s\n\n%s",
+			escapeMarkdown(userLabel), chatID, ticketTag, escapeMarkdown(text))
 		for _, adminID := range b.getAllAdminIDs() {
 			if len(msg.Photo) > 0 {
 				p := tgbotapi.NewPhoto(adminID, tgbotapi.FileID(msg.Photo[len(msg.Photo)-1].FileID))
 				p.Caption = adminMsg
 				p.ParseMode = tgbotapi.ModeMarkdown
-				p.ReplyMarkup = AdminReplyToUserKeyboard(chatID)
+				p.ReplyMarkup = AdminReplyToUserKeyboard(chatID, createdTicketID)
 				b.sendPhotoWithMarkdownFallback(adminID, p)
 			} else {
 				m := tgbotapi.NewMessage(adminID, adminMsg)
 				m.ParseMode = tgbotapi.ModeMarkdown
-				m.ReplyMarkup = AdminReplyToUserKeyboard(chatID)
+				m.ReplyMarkup = AdminReplyToUserKeyboard(chatID, createdTicketID)
 				b.sendChattableWithMarkdownFallback(adminID, m)
 			}
 		}
@@ -910,7 +952,19 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			return
 		}
 		targetChat := sess.ReplyTargetChatID
+		ticketID := sess.ReplyTicketID
 		b.session.Clear(chatID)
+		if ticketID > 0 {
+			fCtx, fCancel := context.WithTimeout(context.Background(), 8*time.Second)
+			// Use From="Bot" so backend saves the follow without sending a duplicate Telegram message (bot sends directly below)
+			_ = b.client.CreateResellerTicketFollow(fCtx, &backend.CreateResellerTicketFollowRequest{
+				TicketID: ticketID,
+				From:     "Bot",
+				Type:     1,
+				Content:  replyText,
+			})
+			fCancel()
+		}
 		userMsg := tgbotapi.NewMessage(targetChat, fmt.Sprintf("💬 *پاسخ پشتیبانی:*\n\n%s", escapeMarkdown(replyText)))
 		userMsg.ParseMode = tgbotapi.ModeMarkdown
 		b.sendChattableWithMarkdownFallback(targetChat, userMsg)
@@ -941,6 +995,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			CustomName:        customName,
 			ExpiredAt:         expiredAt,
 			ChargeFromBalance: true,
+			Coupon:            sess.PurchasingCouponCode,
 		})
 		if err != nil {
 			log.Printf("CreateSubscription backend error: %v", err)
@@ -1476,6 +1531,137 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		b.pushBotConfigToBackend(&backend.BotConfigUpdate{RequiredChannel: &input})
 		b.sendSimpleMessage(chatID, Tr(getLang(msg.From), "channel_updated_success"))
 		b.session.Clear(chatID)
+
+	case StateAwaitingCouponCode:
+		code := strings.TrimSpace(msg.Text)
+		if code == "" {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً کد تخفیف را وارد کنید:")
+			return
+		}
+		planID := sess.PurchasingPlanID
+		tag := sess.PurchasingPlanTag
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var uid int64
+		if u != nil {
+			uid = u.UserID
+		}
+		valResp, err := b.client.ValidateCoupon(ctx, &backend.ValidateCouponRequest{
+			Code:        code,
+			SubscribeID: planID,
+			UserID:      uid,
+		})
+		if err != nil || valResp == nil || !valResp.Valid {
+			b.sendSimpleMessage(chatID, "❌ کد تخفیف نامعتبر، منقضی یا غیرقابل استفاده برای این پلان است. مجدداً تلاش کنید یا دکمه بازگشت را بزنید:")
+			return
+		}
+		b.session.SetPurchasingCoupon(chatID, valResp.Code)
+		b.session.SetState(chatID, StateNone)
+
+		okMsg := tgbotapi.NewMessage(chatID, fmt.Sprintf("🎟️ *کد تخفیف `%s` اعمال شد!*\n\n• مبلغ اولیه: %s تومان\n• تخفیف: -%s تومان\n• مبلغ نهایی: *%s تومان*",
+			escapeMarkdown(valResp.Code),
+			FormatMoney(valResp.OriginalPrice),
+			FormatMoney(valResp.DiscountAmount),
+			FormatMoney(valResp.FinalPrice),
+		))
+		okMsg.ParseMode = tgbotapi.ModeMarkdown
+		okMsg.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
+		b.sendChattableWithMarkdownFallback(chatID, okMsg)
+
+		confirmMsg := tgbotapi.NewMessage(chatID, "برای ادامه خرید روی دکمه زیر کلیک کنید:")
+		confirmMsg.ReplyMarkup = PurchaseConfirmKeyboard(planID, tag)
+		b.api.Send(confirmMsg)
+		return
+
+	case StateAdminAwaitingCouponCode:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		code := strings.ToUpper(strings.TrimSpace(msg.Text))
+		if code == "-" {
+			code = ""
+		}
+		b.session.SetTempCouponCode(chatID, code)
+		b.session.SetState(chatID, StateAdminAwaitingCouponType)
+		b.sendSimpleMessage(chatID, "📊 نوع تخفیف را وارد کنید:\n• عدد `1` برای تخفیف درصدی (٪)\n• عدد `2` برای تخفیف مبلغ ثابت (تومان)")
+		return
+
+	case StateAdminAwaitingCouponType:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		tVal := strings.TrimSpace(msg.Text)
+		if tVal != "1" && tVal != "2" {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً فقط `1` (درصدی) یا `2` (مبلغ ثابت) وارد کنید:")
+			return
+		}
+		cType := uint8(1)
+		prompt := "💯 درصد تخفیف را وارد کنید (۱ تا ۱۰۰):"
+		if tVal == "2" {
+			cType = 2
+			prompt = "💰 مبلغ تخفیف را به تومان وارد کنید (مثلاً: 15000):"
+		}
+		b.session.SetTempCouponType(chatID, cType)
+		b.session.SetState(chatID, StateAdminAwaitingCouponDiscount)
+		b.sendSimpleMessage(chatID, prompt)
+		return
+
+	case StateAdminAwaitingCouponDiscount:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		disc, err := strconv.ParseInt(strings.TrimSpace(msg.Text), 10, 64)
+		if err != nil || disc <= 0 || (sess.TempCouponType == 1 && disc > 100) {
+			b.sendSimpleMessage(chatID, "⚠️ مقدار تخفیف نامعتبر است. مجدداً وارد کنید:")
+			return
+		}
+		b.session.SetTempCouponDiscount(chatID, disc)
+		b.session.SetState(chatID, StateAdminAwaitingCouponLimit)
+		b.sendSimpleMessage(chatID, "🔢 حداکثر تعداد دفعات مجاز استفاده را وارد کنید (`0` برای نامحدود):")
+		return
+
+	case StateAdminAwaitingCouponLimit:
+		if !isAdmin {
+			b.session.Clear(chatID)
+			return
+		}
+		limitVal, err := strconv.ParseInt(strings.TrimSpace(msg.Text), 10, 64)
+		if err != nil || limitVal < 0 {
+			b.sendSimpleMessage(chatID, "⚠️ لطفاً یک عدد صحیح غیرمنفی وارد کنید (`0` برای نامحدود):")
+			return
+		}
+		code := sess.TempCouponCode
+		cType := sess.TempCouponType
+		disc := sess.TempCouponDiscount
+		b.session.Clear(chatID)
+		name := code
+		if name == "" {
+			name = "Bot Coupon"
+		}
+		enableTrue := true
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := b.client.CreateResellerCoupon(ctx, &backend.CreateResellerCouponRequest{
+			Name:      name,
+			Code:      code,
+			Count:     limitVal,
+			Type:      cType,
+			Discount:  disc,
+			UserLimit: 1,
+			Enable:    &enableTrue,
+		}); err != nil {
+			errMsg := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+			errMsg.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
+			b.api.Send(errMsg)
+			return
+		}
+		okMsg := tgbotapi.NewMessage(chatID, "✅ کد تخفیف با موفقیت ایجاد شد!")
+		okMsg.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
+		b.api.Send(okMsg)
+		return
 
 	case StateAdminAwaitingPlanSubscribeID:
 		if !isAdmin {

@@ -38,6 +38,11 @@ const (
 	StateAwaitingSupportTicket         UserState = "awaiting_support_ticket"
 	StateAdminAwaitingSupportReply     UserState = "admin_awaiting_support_reply"
 	StateAwaitingGatewayAmount         UserState = "awaiting_gw_amount"
+	StateAwaitingCouponCode            UserState = "awaiting_coupon_code"
+	StateAdminAwaitingCouponCode       UserState = "admin_awaiting_coupon_code"
+	StateAdminAwaitingCouponType       UserState = "admin_awaiting_coupon_type"
+	StateAdminAwaitingCouponDiscount   UserState = "admin_awaiting_coupon_discount"
+	StateAdminAwaitingCouponLimit      UserState = "admin_awaiting_coupon_limit"
 )
 
 type Session struct {
@@ -60,9 +65,15 @@ type Session struct {
 	RenameSubID             int64
 	RenamePage              int
 	ReplyTargetChatID       int64
+	ReplyTicketID           int64
 	PurchasingPlanID        int64
 	PurchasingPlanName      string
 	PurchasingUnitTime      string
+	PurchasingPlanTag       string
+	PurchasingCouponCode    string
+	TempCouponCode          string
+	TempCouponType          uint8
+	TempCouponDiscount      int64
 	SelectedPaymentID       int64
 	SelectedPaymentName     string
 	SelectedPaymentPlatform string
@@ -298,7 +309,7 @@ func (s *SessionManager) SetRenameTarget(telegramID int64, subID int64, page int
 	sess.RenamePage = page
 }
 
-func (s *SessionManager) SetReplyTarget(adminChatID int64, userChatID int64) {
+func (s *SessionManager) SetReplyTarget(adminChatID int64, userChatID int64, ticketID ...int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, exists := s.sessions[adminChatID]
@@ -307,6 +318,67 @@ func (s *SessionManager) SetReplyTarget(adminChatID int64, userChatID int64) {
 		s.sessions[adminChatID] = sess
 	}
 	sess.ReplyTargetChatID = userChatID
+	if len(ticketID) > 0 {
+		sess.ReplyTicketID = ticketID[0]
+	} else {
+		sess.ReplyTicketID = 0
+	}
+}
+
+func (s *SessionManager) SetPurchasingPlanContext(telegramID int64, planID int64, tag string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.PurchasingPlanID = planID
+	sess.PurchasingPlanTag = tag
+}
+
+func (s *SessionManager) SetPurchasingCoupon(telegramID int64, code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.PurchasingCouponCode = code
+}
+
+func (s *SessionManager) SetTempCouponCode(telegramID int64, code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.TempCouponCode = code
+}
+
+func (s *SessionManager) SetTempCouponType(telegramID int64, couponType uint8) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.TempCouponType = couponType
+}
+
+func (s *SessionManager) SetTempCouponDiscount(telegramID int64, discount int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, exists := s.sessions[telegramID]
+	if !exists {
+		sess = &Session{}
+		s.sessions[telegramID] = sess
+	}
+	sess.TempCouponDiscount = discount
 }
 
 func (s *SessionManager) Clear(telegramID int64) {

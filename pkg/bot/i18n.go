@@ -137,6 +137,7 @@ const (
 	BtnAdminStats          = "📊 آمار و پکیج‌ها"
 	BtnAdminManageUser     = "👤 مدیریت کاربر"
 	BtnAdminBroadcast      = "📢 ارسال همگانی"
+	BtnAdminCoupons        = "🎟️ کدهای تخفیف"
 
 	// Payments & Recharge
 	MsgPaymentsUnavailable  = "payments_unavailable"

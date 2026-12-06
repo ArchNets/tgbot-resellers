@@ -42,10 +42,12 @@ type SubscribeRequest struct {
 	CustomName        string `json:"custom_name,omitempty"`
 	ExpiredAt         int64  `json:"expired_at,omitempty"`
 	ChargeFromBalance bool   `json:"charge_from_balance"`
+	Coupon            string `json:"coupon,omitempty"`
 }
 
 type SubscribeResponse struct {
 	UserSubscribeID int64 `json:"user_subscribe_id"`
+	CouponDiscount  int64 `json:"coupon_discount,omitempty"`
 }
 
 type SubscriptionPlan struct {
@@ -510,6 +512,124 @@ type DailyTrafficItem struct {
 
 type SubTrafficLogsResponse struct {
 	List []DailyTrafficItem `json:"list"`
+}
+
+type CreateResellerTicketRequest struct {
+	UserID      int64  `json:"user_id,omitempty"`
+	TelegramID  int64  `json:"telegram_id,omitempty"`
+	BotID       int64  `json:"bot_id,omitempty"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+type CreateResellerTicketResponse struct {
+	ID int64 `json:"id"`
+}
+
+type CreateResellerTicketFollowRequest struct {
+	TicketID int64  `json:"ticket_id"`
+	From     string `json:"from,omitempty"`
+	Type     uint8  `json:"type,omitempty"`
+	Content  string `json:"content"`
+}
+
+type ResellerCouponItem struct {
+	ID         int64   `json:"id"`
+	Name       string  `json:"name"`
+	Code       string  `json:"code"`
+	Count      int64   `json:"count"`
+	Type       uint8   `json:"type"`
+	Discount   int64   `json:"discount"`
+	StartTime  int64   `json:"start_time"`
+	ExpireTime int64   `json:"expire_time"`
+	UserLimit  int64   `json:"user_limit"`
+	Subscribe  []int64 `json:"subscribe"`
+	UsedCount  int64   `json:"used_count"`
+	Enable     bool    `json:"enable"`
+}
+
+type GetResellerCouponListResponse struct {
+	Total int64                `json:"total"`
+	List  []ResellerCouponItem `json:"list"`
+}
+
+type CreateResellerCouponRequest struct {
+	Name      string `json:"name"`
+	Code      string `json:"code,omitempty"`
+	Count     int64  `json:"count,omitempty"`
+	Type      uint8  `json:"type"`
+	Discount  int64  `json:"discount"`
+	UserLimit int64  `json:"user_limit,omitempty"`
+	Enable    *bool  `json:"enable,omitempty"`
+}
+
+type UpdateResellerCouponRequest struct {
+	ID        int64   `json:"id"`
+	Name      string  `json:"name"`
+	Code      string  `json:"code"`
+	Count     int64   `json:"count,omitempty"`
+	Type      uint8   `json:"type"`
+	Discount  int64   `json:"discount"`
+	UserLimit int64   `json:"user_limit,omitempty"`
+	Subscribe []int64 `json:"subscribe,omitempty"`
+	Enable    *bool   `json:"enable,omitempty"`
+}
+
+type ValidateCouponRequest struct {
+	Code        string `json:"code"`
+	SubscribeID int64  `json:"subscribe_id"`
+	UserID      int64  `json:"user_id,omitempty"`
+}
+
+type ValidateCouponResponse struct {
+	Valid          bool   `json:"valid"`
+	CouponID       int64  `json:"coupon_id"`
+	Code           string `json:"code"`
+	Name           string `json:"name"`
+	Type           uint8  `json:"type"`
+	Discount       int64  `json:"discount"`
+	OriginalPrice  int64  `json:"original_price"`
+	DiscountAmount int64  `json:"discount_amount"`
+	FinalPrice     int64  `json:"final_price"`
+}
+
+type CreateAnnouncementRequest struct {
+	BotID        int64  `json:"bot_id,omitempty"`
+	Title        string `json:"title"`
+	Content      string `json:"content"`
+	TargetType   string `json:"target_type,omitempty"`
+	SendTelegram *bool  `json:"send_telegram,omitempty"`
+	SentCount    int64  `json:"sent_count,omitempty"`
+	FailedCount  int64  `json:"failed_count,omitempty"`
+}
+
+type ClientDownloadLink struct {
+	IOS     string `json:"ios,omitempty"`
+	MacOS   string `json:"macos,omitempty"`
+	Linux   string `json:"linux,omitempty"`
+	Android string `json:"android,omitempty"`
+	Windows string `json:"windows,omitempty"`
+	Harmony string `json:"harmony,omitempty"`
+}
+
+type SubscribeClientApp struct {
+	ID           int64              `json:"id"`
+	Name         string             `json:"name"`
+	Description  string             `json:"description,omitempty"`
+	Icon         string             `json:"icon,omitempty"`
+	Scheme       string             `json:"scheme,omitempty"`
+	Tags         []string           `json:"tags,omitempty"`
+	MatchQuery   string             `json:"match_query,omitempty"`
+	OutputFormat string             `json:"output_format,omitempty"`
+	IsDefault    bool               `json:"is_default,omitempty"`
+	DownloadLink ClientDownloadLink `json:"download_link,omitempty"`
+	Sort         int64              `json:"sort,omitempty"`
+	Enabled      bool               `json:"enabled"`
+}
+
+type GetSubscribeClientResponse struct {
+	Total int64                `json:"total"`
+	List  []SubscribeClientApp `json:"list"`
 }
 
 

@@ -508,24 +508,91 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		defer cancel()
 		u, _ := b.db.GetUser(chatID)
 		var statusURL string
+		var subLink string
+		var nodeTags []string
 		if u != nil {
 			if subs, sErr := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 100); sErr == nil && subs != nil {
 				for _, item := range subs.List {
 					if item.ID == subID {
 						statusURL = b.getSubStatusPageURL(item.Token)
+						subLink = b.getSubscribeLink(item.Token)
+						nodeTags = item.Subscribe.NodeTags
 						break
 					}
 				}
 			}
 		}
-		var rows [][]tgbotapi.InlineKeyboardButton
-		if statusURL != "" {
-			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonURL("🌐 باز کردن صفحه اتصال و دانلود مستقیم", statusURL)))
+
+		// Try dynamic apps from /v1/common/client first (matching user dashboard)
+		var rows [][]TelegramInlineKeyboardButton
+		clientsResp, cErr := b.client.GetSubscribeClients(ctx, nodeTags)
+		if cErr == nil && clientsResp != nil && len(clientsResp.List) > 0 {
+			var sb strings.Builder
+			sb.WriteString(fmt.Sprintf("📲 *برنامه‌های پیشنهادی (%s):*\n\n", strings.ToUpper(osName)))
+			count := 0
+			for _, app := range clientsResp.List {
+				if !app.Enabled {
+					continue
+				}
+				var dl string
+				switch osName {
+				case "android":
+					dl = app.DownloadLink.Android
+				case "ios":
+					dl = app.DownloadLink.IOS
+				case "windows":
+					dl = app.DownloadLink.Windows
+				case "mac":
+					dl = app.DownloadLink.MacOS
+				case "linux":
+					dl = app.DownloadLink.Linux
+				}
+				if strings.TrimSpace(dl) == "" {
+					continue
+				}
+				count++
+				desc := strings.TrimSpace(app.Description)
+				if desc != "" {
+					sb.WriteString(fmt.Sprintf("%d. *%s* — %s\n", count, escapeMarkdown(app.Name), escapeMarkdown(desc)))
+				} else {
+					sb.WriteString(fmt.Sprintf("%d. *%s*\n", count, escapeMarkdown(app.Name)))
+				}
+				rows = append(rows, []TelegramInlineKeyboardButton{
+					inlineBtnURL(fmt.Sprintf("⬇️ دانلود %s", app.Name), dl, "primary"),
+				})
+				if subLink != "" {
+					appSubURL := subLink
+					if strings.TrimSpace(app.MatchQuery) != "" {
+						sep := "?"
+						if strings.Contains(appSubURL, "?") {
+							sep = "&"
+						}
+						appSubURL = fmt.Sprintf("%s%s%s=1", appSubURL, sep, app.MatchQuery)
+					}
+					if len(appSubURL) <= 256 {
+						rows = append(rows, []TelegramInlineKeyboardButton{
+							inlineBtnCopy(fmt.Sprintf("📋 کپی لینک برای %s", app.Name), appSubURL, "success"),
+						})
+					}
+				}
+			}
+			if count > 0 {
+				sb.WriteString("\nلینک اشتراک را کپی کرده و در برنامه وارد کنید.")
+				appText = sb.String()
+			}
 		}
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData("🔙 بازگشت", fmt.Sprintf("sub_apps_%d_%d", subID, page))))
+
+		if statusURL != "" {
+			rows = append(rows, []TelegramInlineKeyboardButton{
+				inlineBtnURL("🌐 باز کردن صفحه اتصال و دانلود مستقیم", statusURL, "primary"),
+			})
+		}
+		rows = append(rows, []TelegramInlineKeyboardButton{
+			inlineBtnData("🔙 بازگشت", fmt.Sprintf("sub_apps_%d_%d", subID, page), ""),
+		})
 		msg := tgbotapi.NewMessage(chatID, appText)
 		msg.ParseMode = tgbotapi.ModeMarkdown
-		msg.ReplyMarkup = tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+		msg.ReplyMarkup = TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
 		b.sendChattableWithMarkdownFallback(chatID, msg)
 		return
 	}
@@ -683,14 +750,18 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
 			return
 		}
-		idStr := strings.TrimPrefix(data, "admin_reply_user_")
-		targetChat, err := strconv.ParseInt(idStr, 10, 64)
+		idParts := strings.Split(strings.TrimPrefix(data, "admin_reply_user_"), "_")
+		targetChat, err := strconv.ParseInt(idParts[0], 10, 64)
 		if err != nil || targetChat <= 0 {
 			b.answerCallback(cb.ID, "شناسه کاربر نامعتبر است.", true)
 			return
 		}
+		var ticketID int64
+		if len(idParts) >= 2 {
+			ticketID, _ = strconv.ParseInt(idParts[1], 10, 64)
+		}
 		b.answerCallback(cb.ID, "", false)
-		b.session.SetReplyTarget(chatID, targetChat)
+		b.session.SetReplyTarget(chatID, targetChat, ticketID)
 		b.session.SetState(chatID, StateAdminAwaitingSupportReply)
 		reply := tgbotapi.NewMessage(chatID, fmt.Sprintf("↩️ پاسخ خود برای کاربر `%d` را بنویسید:", targetChat))
 		reply.ParseMode = tgbotapi.ModeMarkdown
@@ -832,6 +903,30 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		return
 	}
 
+	if strings.HasPrefix(data, "plan_coupon_") {
+		parts := strings.Split(data, "_") // plan_coupon_<id> or plan_coupon_<id>_<tag>
+		if len(parts) < 3 {
+			b.answerCallback(cb.ID, "پلان نامعتبر است.", true)
+			return
+		}
+		planID, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil || planID <= 0 {
+			b.answerCallback(cb.ID, "پلان نامعتبر است.", true)
+			return
+		}
+		var tag string
+		if len(parts) >= 4 {
+			tag = parts[3]
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetPurchasingPlanContext(chatID, planID, tag)
+		b.session.SetState(chatID, StateAwaitingCouponCode)
+		reply := tgbotapi.NewMessage(chatID, "🎟️ لطفاً کد تخفیف خود را وارد کنید (یا برای ادامه بدون کد، دکمه بازگشت را بزنید):")
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
 	if strings.HasPrefix(data, "plan_buy_confirm_") {
 		parts := strings.Split(data, "_") // plan_buy_confirm_<id> or plan_buy_confirm_<id>_<tag>
 		if len(parts) < 4 {
@@ -871,15 +966,36 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		}
 
 		b.answerCallback(cb.ID, "", false)
-		defaultText := fmt.Sprintf("📋 *تأیید خرید اشتراک*\n\nآیا از خرید پلان *%s* به مبلغ *%s* تومان اطمینان دارید؟",
+		finalPrice := selectedPlan.UnitPrice
+		couponLine := ""
+		sess := b.session.Get(chatID)
+		if sess.PurchasingPlanID == selectedPlan.ID && strings.TrimSpace(sess.PurchasingCouponCode) != "" {
+			u, _ := b.db.GetUser(chatID)
+			var uid int64
+			if u != nil {
+				uid = u.UserID
+			}
+			if vc, vErr := b.client.ValidateCoupon(ctx, &backend.ValidateCouponRequest{
+				Code:        sess.PurchasingCouponCode,
+				SubscribeID: selectedPlan.ID,
+				UserID:      uid,
+			}); vErr == nil && vc != nil && vc.Valid {
+				finalPrice = vc.FinalPrice
+				couponLine = fmt.Sprintf("\n• کد تخفیف: `%s` (-%s تومان)", escapeMarkdown(vc.Code), FormatMoney(vc.DiscountAmount))
+			}
+		} else {
+			b.session.SetPurchasingCoupon(chatID, "")
+		}
+		defaultText := fmt.Sprintf("📋 *تأیید خرید اشتراک*\n\nآیا از خرید پلان *%s* به مبلغ *%s* تومان اطمینان دارید؟%s",
 			escapeMarkdown(selectedPlan.Name),
-			FormatMoney(selectedPlan.UnitPrice),
+			FormatMoney(finalPrice),
+			couponLine,
 		)
 		text := b.renderSectionMessage("plan_confirm", defaultText, map[string]string{
-			"plan_name":    escapeMarkdown(selectedPlan.Name),
-			"traffic":      FormatTraffic(selectedPlan.Traffic),
-			"duration":     escapeMarkdown(formatUnitTimeLabel(selectedPlan.UnitTime)),
-			"price":        FormatMoney(selectedPlan.UnitPrice),
+			"plan_name": escapeMarkdown(selectedPlan.Name),
+			"traffic":   FormatTraffic(selectedPlan.Traffic),
+			"duration":  escapeMarkdown(formatUnitTimeLabel(selectedPlan.UnitTime)),
+			"price":     FormatMoney(finalPrice),
 		})
 
 		markup := PurchaseConfirmKeyboard(selectedPlan.ID, tag)
@@ -1443,6 +1559,18 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 				}
 				time.Sleep(40 * time.Millisecond)
 			}
+			sendTgFalse := false
+			logCtx, logCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = b.client.CreateAnnouncement(logCtx, &backend.CreateAnnouncementRequest{
+				BotID:        b.cfg.BotID,
+				Title:        "Bot Broadcast",
+				Content:      body,
+				TargetType:   "bot",
+				SendTelegram: &sendTgFalse,
+				SentCount:    int64(sent),
+				FailedCount:  int64(failed),
+			})
+			logCancel()
 			b.sendSimpleMessage(adminChat, fmt.Sprintf("📢 ارسال همگانی تکمیل شد.\n✅ موفق: %d\n❌ ناموفق: %d", sent, failed))
 		}(func() []int64 {
 			ids := make([]int64, 0, len(users))
@@ -1453,6 +1581,85 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 			}
 			return ids
 		}(), text, chatID)
+		return
+	}
+
+	// Admin Coupons management callbacks
+	if data == "admin_coupon_noop" {
+		b.answerCallback(cb.ID, "", false)
+		return
+	}
+
+	if data == "admin_coupon_add" {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "", false)
+		b.session.SetState(chatID, StateAdminAwaitingCouponCode)
+		reply := tgbotapi.NewMessage(chatID, "🎟️ *ساخت کد تخفیف جدید*\n\nلطفاً کد تخفیف دلخواه را وارد کنید (مثلاً: `VIP20` یا `-` برای ساخت خودکار):")
+		reply.ParseMode = tgbotapi.ModeMarkdown
+		reply.ReplyMarkup = BackKeyboard()
+		b.api.Send(reply)
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_coupon_toggle_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		id, _ := strconv.ParseInt(strings.TrimPrefix(data, "admin_coupon_toggle_"), 10, 64)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cList, err := b.client.GetResellerCoupons(ctx, 1, 50, "")
+		if err != nil || cList == nil {
+			b.answerCallback(cb.ID, "خطا در دریافت کدها.", true)
+			return
+		}
+		for _, c := range cList.List {
+			if c.ID == id {
+				nextEnable := !c.Enable
+				if uErr := b.client.UpdateResellerCoupon(ctx, &backend.UpdateResellerCouponRequest{
+					ID:        c.ID,
+					Name:      c.Name,
+					Code:      c.Code,
+					Count:     c.Count,
+					Type:      c.Type,
+					Discount:  c.Discount,
+					UserLimit: c.UserLimit,
+					Subscribe: c.Subscribe,
+					Enable:    &nextEnable,
+				}); uErr != nil {
+					b.answerCallback(cb.ID, "خطا در بروزرسانی کد.", true)
+					return
+				}
+				break
+			}
+		}
+		b.answerCallback(cb.ID, "✅ وضعیت کد تخفیف بروزرسانی شد.", false)
+		if updated, uErr := b.client.GetResellerCoupons(ctx, 1, 50, ""); uErr == nil && updated != nil {
+			b.editMessageReplyMarkupCustom(chatID, cb.Message.MessageID, AdminCouponsInlineKeyboard(updated.List))
+		}
+		return
+	}
+
+	if strings.HasPrefix(data, "admin_coupon_del_") {
+		if !isAdmin {
+			b.answerCallback(cb.ID, "شما دسترسی به این بخش را ندارید.", true)
+			return
+		}
+		id, _ := strconv.ParseInt(strings.TrimPrefix(data, "admin_coupon_del_"), 10, 64)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := b.client.DeleteResellerCoupon(ctx, id); err != nil {
+			b.answerCallback(cb.ID, "خطا در حذف کد.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "✅ کد تخفیف حذف شد.", false)
+		if updated, uErr := b.client.GetResellerCoupons(ctx, 1, 50, ""); uErr == nil && updated != nil {
+			b.editMessageReplyMarkupCustom(chatID, cb.Message.MessageID, AdminCouponsInlineKeyboard(updated.List))
+		}
 		return
 	}
 }

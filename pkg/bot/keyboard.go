@@ -263,10 +263,14 @@ func SupportActionsKeyboard() tgbotapi.InlineKeyboardMarkup {
 	)
 }
 
-func AdminReplyToUserKeyboard(userChatID int64) tgbotapi.InlineKeyboardMarkup {
+func AdminReplyToUserKeyboard(userChatID int64, ticketID ...int64) tgbotapi.InlineKeyboardMarkup {
+	cb := fmt.Sprintf("admin_reply_user_%d", userChatID)
+	if len(ticketID) > 0 && ticketID[0] > 0 {
+		cb = fmt.Sprintf("admin_reply_user_%d_%d", userChatID, ticketID[0])
+	}
 	return tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("↩️ پاسخ به کاربر", fmt.Sprintf("admin_reply_user_%d", userChatID)),
+			tgbotapi.NewInlineKeyboardButtonData("↩️ پاسخ به کاربر", cb),
 		),
 	)
 }
@@ -282,25 +286,53 @@ func AdminMenuKeyboard(isOwner bool) tgbotapi.ReplyKeyboardMarkup {
 			tgbotapi.NewKeyboardButton(BtnAdminPlansSettings),
 		),
 		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButton(BtnAdminCoupons),
+			tgbotapi.NewKeyboardButton(BtnAdminBroadcast),
+		),
+		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminWelcomeSettings),
 			tgbotapi.NewKeyboardButton(BtnAdminSupportSettings),
 		),
 		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminTagSettings),
-			tgbotapi.NewKeyboardButton(BtnAdminBroadcast),
-		),
-		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminStaffSettings),
+		),
+		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminChannelGate),
-		),
-		tgbotapi.NewKeyboardButtonRow(
 			tgbotapi.NewKeyboardButton(BtnAdminQRToggle),
-			tgbotapi.NewKeyboardButton(BtnAdminReminderToggle),
 		),
 		tgbotapi.NewKeyboardButtonRow(
+			tgbotapi.NewKeyboardButton(BtnAdminReminderToggle),
 			tgbotapi.NewKeyboardButton(BtnBack),
 		),
 	)
+}
+
+func AdminCouponsInlineKeyboard(coupons []backend.ResellerCouponItem) TelegramInlineKeyboardMarkup {
+	var rows [][]TelegramInlineKeyboardButton
+	for _, c := range coupons {
+		statusIcon := "✅"
+		if !c.Enable {
+			statusIcon = "🚫"
+		}
+		discLabel := fmt.Sprintf("%d%%", c.Discount)
+		if c.Type == 2 {
+			discLabel = fmt.Sprintf("%s ت", FormatMoney(c.Discount))
+		}
+		usageLabel := fmt.Sprintf("%d", c.UsedCount)
+		if c.Count > 0 {
+			usageLabel = fmt.Sprintf("%d/%d", c.UsedCount, c.Count)
+		}
+		rows = append(rows, []TelegramInlineKeyboardButton{
+			inlineBtnData(fmt.Sprintf("%s %s (%s | %s)", statusIcon, c.Code, discLabel, usageLabel), "admin_coupon_noop", ""),
+			inlineBtnData("🔄", fmt.Sprintf("admin_coupon_toggle_%d", c.ID), "primary"),
+			inlineBtnData("❌", fmt.Sprintf("admin_coupon_del_%d", c.ID), "danger"),
+		})
+	}
+	rows = append(rows, []TelegramInlineKeyboardButton{
+		inlineBtnData("➕ ساخت کد تخفیف جدید", "admin_coupon_add", "success"),
+	})
+	return TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func StaffInlineKeyboard(staffList []db.Staff) tgbotapi.InlineKeyboardMarkup {
@@ -402,15 +434,20 @@ func PlansInlineKeyboard(plans []backend.ResellerSubscribePlan, tag string) tgbo
 
 func PlanDetailKeyboard(planID int64, tag string) TelegramInlineKeyboardMarkup {
 	buyData := fmt.Sprintf("plan_buy_confirm_%d", planID)
+	couponData := fmt.Sprintf("plan_coupon_%d", planID)
 	backData := "back_to_tags"
 	if tag != "" {
 		buyData = fmt.Sprintf("plan_buy_confirm_%d_%s", planID, tag)
+		couponData = fmt.Sprintf("plan_coupon_%d_%s", planID, tag)
 		backData = fmt.Sprintf("select_tag_%s", tag)
 	}
 
 	return TelegramInlineKeyboardMarkup{
 		InlineKeyboard: [][]TelegramInlineKeyboardButton{
-			{inlineBtnData("✅ خرید اشتراک", buyData, "success")},
+			{
+				inlineBtnData("✅ خرید اشتراک", buyData, "success"),
+				inlineBtnData("🎟️ کد تخفیف", couponData, "primary"),
+			},
 			{inlineBtnData("🔙 بازگشت", backData, "")},
 		},
 	}
