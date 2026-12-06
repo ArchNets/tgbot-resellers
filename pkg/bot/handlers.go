@@ -1007,6 +1007,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 				return
 			}
 			purchasingPlanID := sess.PurchasingPlanID
+			purchasingCoupon := sess.PurchasingCouponCode
 			b.session.Clear(chatID)
 
 			if backend.IsErrorCode(err, 20005) {
@@ -1024,6 +1025,15 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 							planPrice = p.UnitPrice
 							break
 						}
+					}
+				}
+				if strings.TrimSpace(purchasingCoupon) != "" {
+					if vc, vErr := b.client.ValidateCoupon(ctx, &backend.ValidateCouponRequest{
+						Code:        purchasingCoupon,
+						SubscribeID: purchasingPlanID,
+						UserID:      u.UserID,
+					}); vErr == nil && vc != nil && vc.Valid {
+						planPrice = vc.FinalPrice
 					}
 				}
 				text := fmt.Sprintf(MsgInsufficientBalance, FormatUserBalance(userBal, rate), FormatMoney(planPrice))

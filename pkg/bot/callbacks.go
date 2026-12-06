@@ -557,9 +557,11 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 				} else {
 					sb.WriteString(fmt.Sprintf("%d. *%s*\n", count, escapeMarkdown(app.Name)))
 				}
-				rows = append(rows, []TelegramInlineKeyboardButton{
-					inlineBtnURL(fmt.Sprintf("⬇️ دانلود %s", app.Name), dl, "primary"),
-				})
+				if strings.HasPrefix(dl, "https://") || strings.HasPrefix(dl, "http://") {
+					rows = append(rows, []TelegramInlineKeyboardButton{
+						inlineBtnURL(fmt.Sprintf("⬇️ دانلود %s", app.Name), dl, "primary"),
+					})
+				}
 				if subLink != "" {
 					appSubURL := subLink
 					if strings.TrimSpace(app.MatchQuery) != "" {

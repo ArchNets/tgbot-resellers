@@ -310,7 +310,12 @@ func AdminMenuKeyboard(isOwner bool) tgbotapi.ReplyKeyboardMarkup {
 
 func AdminCouponsInlineKeyboard(coupons []backend.ResellerCouponItem) TelegramInlineKeyboardMarkup {
 	var rows [][]TelegramInlineKeyboardButton
-	for _, c := range coupons {
+	maxItems := len(coupons)
+	if maxItems > 15 {
+		maxItems = 15
+	}
+	for i := 0; i < maxItems; i++ {
+		c := coupons[i]
 		statusIcon := "✅"
 		if !c.Enable {
 			statusIcon = "🚫"
