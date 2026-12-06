@@ -1081,11 +1081,30 @@ func (b *Bot) getEffectiveLayoutForActions() [][]backend.BotMenuButton {
 	return defaultLayout
 }
 
+func (b *Bot) getEffectiveMainReplyMarkup(isAdmin bool) interface{} {
+	if b.getMenuMode() == "inline_glass" {
+		return tgbotapi.NewRemoveKeyboard(true)
+	}
+	return b.getMainMenuKeyboard(isAdmin)
+}
+
+func (b *Bot) clearReplyKeyboardIfGlass(chatID int64) {
+	if b.api == nil || b.getMenuMode() != "inline_glass" {
+		return
+	}
+	rmMsg := tgbotapi.NewMessage(chatID, "✨")
+	rmMsg.ReplyMarkup = tgbotapi.NewRemoveKeyboard(true)
+	if sent, err := b.api.Send(rmMsg); err == nil && sent.MessageID > 0 {
+		_, _ = b.api.Request(tgbotapi.NewDeleteMessage(chatID, sent.MessageID))
+	}
+}
+
 func (b *Bot) sendWelcomeMenu(chatID int64, isAdmin bool, welcomeText string, welcomeImage string) {
 	mode := b.getMenuMode()
 	switch mode {
 	case "inline_glass":
-		// Remove any previously cached reply keyboard silently, then show glass inline menu
+		// Explicitly clear any previously cached Telegram ReplyKeyboardMarkup before showing glass inline menu
+		b.clearReplyKeyboardIfGlass(chatID)
 		if welcomeImage != "" {
 			reply := tgbotapi.NewPhoto(chatID, tgbotapi.FileID(welcomeImage))
 			reply.Caption = welcomeText

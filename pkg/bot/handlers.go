@@ -551,9 +551,7 @@ func (b *Bot) executeMenuAction(chatID int64, u *db.User, from *tgbotapi.User, i
 			} else {
 				reply := tgbotapi.NewMessage(chatID, txt)
 				reply.ParseMode = tgbotapi.ModeMarkdown
-				if b.getMenuMode() != "inline_glass" {
-					reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
-				}
+				reply.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 				b.sendChattableWithMarkdownFallback(chatID, reply)
 			}
 		}
@@ -722,7 +720,7 @@ func (b *Bot) executeTrialClaim(chatID int64, u *db.User, isAdmin bool, phoneHas
 	if err != nil {
 		reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
 		reply.ParseMode = tgbotapi.ModeMarkdown
-		reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		reply.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 		b.sendChattableWithMarkdownFallback(chatID, reply)
 		return
 	}
@@ -740,7 +738,7 @@ func (b *Bot) executeTrialClaim(chatID int64, u *db.User, isAdmin bool, phoneHas
 	kb := SubscriptionDetailKeyboardWithActions(resp.UserSubscribeID, false, false, 1, statusURL, subLink)
 
 	menuReset := tgbotapi.NewMessage(chatID, "✅ سرویس تست با موفقیت ساخته شد:")
-	menuReset.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+	menuReset.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 	b.api.Send(menuReset)
 	b.sendSubscriptionMessage(chatID, txt, subLink, kb)
 }
@@ -828,8 +826,9 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 	if msg.Text == BtnBack {
 		previousState := sess.State
 		b.session.Clear(chatID)
-		welcomeMsg := tgbotapi.NewMessage(chatID, "بازگشت:")
-		if isAdmin {
+		isAdminFlow := isAdmin && strings.HasPrefix(string(previousState), "admin_")
+		if isAdminFlow {
+			welcomeMsg := tgbotapi.NewMessage(chatID, "بازگشت:")
 			if previousState == StateAdminAwaitingWelcomeText || previousState == StateAdminAwaitingWelcomeImage {
 				welcomeMsg.ReplyMarkup = AdminWelcomeSettingsKeyboard()
 			} else if previousState == StateAdminAwaitingSupportText || previousState == StateAdminAwaitingSupportImage {
@@ -837,9 +836,18 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			} else {
 				welcomeMsg.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
 			}
-		} else {
-			welcomeMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+			b.api.Send(welcomeMsg)
+			return
 		}
+		if b.getMenuMode() == "inline_glass" {
+			b.clearReplyKeyboardIfGlass(chatID)
+			menuMsg := tgbotapi.NewMessage(chatID, "بازگشت به منوی اصلی:")
+			menuMsg.ReplyMarkup = b.getMainMenuInlineKeyboard(isAdmin)
+			b.api.Send(menuMsg)
+			return
+		}
+		welcomeMsg := tgbotapi.NewMessage(chatID, "بازگشت:")
+		welcomeMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
 		b.api.Send(welcomeMsg)
 		return
 	}
@@ -887,7 +895,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			}
 		}
 		okReply := tgbotapi.NewMessage(chatID, "✅ پیام شما برای تیم پشتیبانی ارسال شد. به محض پاسخگویی به شما اطلاع داده می‌شود.")
-		okReply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		okReply.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 		b.api.Send(okReply)
 		return
 
@@ -980,7 +988,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			"plan_name": escapeMarkdown(sess.PurchasingPlanName),
 		}))
 		successMsg.ParseMode = tgbotapi.ModeMarkdown
-		successMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		successMsg.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 		b.api.Send(successMsg)
 
 		var targetItem *backend.SubscriptionItem
@@ -1055,7 +1063,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			b.session.Clear(chatID)
 			reply := tgbotapi.NewMessage(chatID, FormatBackendError(err))
 			reply.ParseMode = tgbotapi.ModeMarkdown
-			reply.ReplyMarkup = MainMenuKeyboard(isAdmin)
+			reply.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 			b.api.Send(reply)
 			return
 		}
@@ -1063,7 +1071,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		b.session.Clear(chatID)
 		okMsg := tgbotapi.NewMessage(chatID, fmt.Sprintf("✅ نام اشتراک با موفقیت به *%s* تغییر یافت.", escapeMarkdown(newName)))
 		okMsg.ParseMode = tgbotapi.ModeMarkdown
-		okMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		okMsg.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 		b.sendChattableWithMarkdownFallback(chatID, okMsg)
 
 		if subs, sErr := b.client.GetUserSubscriptions(ctx, u.UserID, 1, 100); sErr == nil && subs != nil {
@@ -1209,7 +1217,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 
 		successMsg := tgbotapi.NewMessage(chatID, userText)
 		successMsg.ParseMode = tgbotapi.ModeMarkdown
-		successMsg.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		successMsg.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
 		b.api.Send(successMsg)
 
 		username := msg.From.UserName

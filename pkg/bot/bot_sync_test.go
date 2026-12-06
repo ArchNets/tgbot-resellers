@@ -14,6 +14,8 @@ import (
 	"reseller-bot/pkg/backend"
 	"reseller-bot/pkg/config"
 	"reseller-bot/pkg/db"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 func TestBot_SyncBotConfigFromServer(t *testing.T) {
@@ -402,7 +404,11 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 		"balance":   "50,000 تومان",
 	})
 	if !strings.Contains(rendered, "🔥 *20GB VIP*") || !strings.Contains(rendered, "20.00 GB") {
-		t.Fatalf("unexpected rendered plan_detail template: %q", rendered)
+	 t.Fatalf("unexpected rendered plan_detail template: %q", rendered)
+	}
+	rmMarkup := bot.getEffectiveMainReplyMarkup(false)
+	if _, ok := rmMarkup.(tgbotapi.ReplyKeyboardRemove); !ok {
+	 t.Fatalf("expected ReplyKeyboardRemove when menu_mode=inline_glass, got %T", rmMarkup)
 	}
 
 	subKb := SubscriptionDetailKeyboardWithActions(42, false, false, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")
