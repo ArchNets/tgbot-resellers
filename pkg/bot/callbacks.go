@@ -15,12 +15,32 @@ import (
 )
 
 func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
-	chatID := cb.Message.Chat.ID
+	if cb == nil || cb.From == nil {
+		return
+	}
+	var chatID int64
+	var messageID int
+	if cb.Message != nil {
+		chatID = cb.Message.Chat.ID
+		messageID = cb.Message.MessageID
+	} else {
+		chatID = cb.From.ID
+	}
 	data := cb.Data
 	log.Printf("Received callback query from %d: %s", chatID, data)
 
 	// Check if user is admin
 	isAdmin := b.isAdmin(chatID)
+
+	// Clear any lingering text-input state when user clicks a navigation/menu/flow callback
+	if data == "cb_buy_service" || data == "cb_topup_balance" || data == "cb_main_menu" ||
+		data == "back_to_tags" || data == "plan_cancel" ||
+		strings.HasPrefix(data, "menu_btn_") || strings.HasPrefix(data, "select_tag_") ||
+		strings.HasPrefix(data, "plan_detail_") || strings.HasPrefix(data, "plan_buy_") ||
+		strings.HasPrefix(data, "subs_page_") || strings.HasPrefix(data, "sub_detail_") ||
+		strings.HasPrefix(data, "topup_c2c_") || strings.HasPrefix(data, "topup_gw_") {
+		b.session.SetState(chatID, StateNone)
+	}
 
 	// Channel Gate Recheck
 	if data == "check_channel_join" {
@@ -74,13 +94,37 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 
 	if data == "back_to_tags" {
 		b.answerCallback(cb.ID, "", false)
-		b.renderTagsMenu(chatID, cb.Message.MessageID)
+		b.renderTagsMenu(chatID, messageID)
 		return
 	}
 
 	if data == "cb_buy_service" {
 		b.answerCallback(cb.ID, "", false)
 		b.handleBuyService(chatID)
+		return
+	}
+
+	if data == "cb_topup_balance" {
+		b.answerCallback(cb.ID, "", false)
+		if b.checkChannelGate(chatID) {
+			b.handleTopUp(chatID, cb.From)
+		}
+		return
+	}
+
+	if data == "cb_main_menu" {
+		b.answerCallback(cb.ID, "", false)
+		b.session.Clear(chatID)
+		name := cb.From.FirstName
+		if name == "" {
+			name = "Co Worker"
+		} else if cb.From.LastName != "" {
+			name += " " + cb.From.LastName
+		}
+		welcomeText, _ := b.db.GetSetting("welcome_text")
+		welcomeText = formatWelcomeMessage(welcomeText, name)
+		welcomeImage, _ := b.db.GetSetting("welcome_image")
+		b.sendWelcomeMenu(chatID, isAdmin, welcomeText, welcomeImage)
 		return
 	}
 
@@ -816,11 +860,8 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		}
 
 		b.answerCallback(cb.ID, "", false)
-		editMsg := tgbotapi.NewEditMessageText(chatID, cb.Message.MessageID, fmt.Sprintf("🛒 *پلان‌های بخش %s:*", escapeMarkdown(disp)))
-		editMsg.ParseMode = tgbotapi.ModeMarkdown
 		markup := PlansInlineKeyboard(plans, tag)
-		editMsg.ReplyMarkup = &markup
-		b.api.Send(editMsg)
+		b.editMessageTextWithCustomMarkup(chatID, messageID, fmt.Sprintf("🛒 *پلان‌های بخش %s:*", escapeMarkdown(disp)), tgbotapi.ModeMarkdown, markup)
 		return
 	}
 
@@ -1068,13 +1109,12 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 
 		if insufficient {
 			b.answerCallback(cb.ID, "موجودی کافی نیست.", true)
+			b.session.SetState(chatID, StateNone)
 			text := fmt.Sprintf(MsgInsufficientBalance,
 				FormatUserBalance(userBal, rate),
 				FormatMoney(selectedPlan.UnitPrice),
 			)
-			editMsg := tgbotapi.NewEditMessageText(chatID, cb.Message.MessageID, text)
-			editMsg.ParseMode = tgbotapi.ModeMarkdown
-			b.api.Send(editMsg)
+			b.editMessageTextWithCustomMarkup(chatID, messageID, text, tgbotapi.ModeMarkdown, InsufficientBalanceInlineKeyboard())
 			return
 		}
 

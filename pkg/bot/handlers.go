@@ -44,7 +44,54 @@ func formatWelcomeMessage(templateText, userName string) string {
 	return strings.ReplaceAll(text, "{name}", escapeMarkdown(userName))
 }
 
+func isFreeTextInputState(state UserState) bool {
+	switch state {
+	case StateAwaitingSupportTicket,
+		StateAdminAwaitingSupportReply,
+		StateAdminAwaitingBroadcast,
+		StateAdminAwaitingWelcomeText,
+		StateAdminAwaitingSupportText,
+		StateAdminAwaitingPlanDescription,
+		StateAdminAwaitingCardInstructions,
+		StateAdminAwaitingRejectReason:
+		return true
+	}
+	return false
+}
+
+func (b *Bot) isMenuNavigationText(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed {
+	case BtnBack,
+		BtnAccountInfo,
+		BtnBuyService,
+		BtnMySubscriptions,
+		BtnTopUpBalance,
+		BtnContactSupport,
+		BtnClaimTrial,
+		BtnServerStatus,
+		BtnAdminPanel,
+		BtnAdminCardSettings,
+		BtnAdminStaffSettings,
+		BtnAdminChannelGate,
+		BtnAdminQRToggle,
+		BtnAdminReminderToggle,
+		BtnAdminCoupons,
+		BtnAdminPlansSettings, "📦 مدیریت پلانها", "📦 مدیریت پلان ها",
+		BtnAdminTagSettings, "🏷️ مدیریت نام دسته ها":
+		return true
+	}
+	action, _, _, _, _ := b.resolveMenuAction(trimmed)
+	return action != ""
+}
+
 func (b *Bot) handleMessage(msg *tgbotapi.Message) {
+	if msg == nil || msg.From == nil {
+		return
+	}
 	chatID := msg.Chat.ID
 	log.Printf("Received message from %d: %s", chatID, msg.Text)
 
@@ -102,19 +149,35 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		}
 	}
 
-	// 2. Handle state-based inputs
-	sess := b.session.Get(chatID)
-	if sess.State != StateNone {
-		b.handleStateMessage(msg, u, sess, isAdmin)
-		return
-	}
-
-	// 3. Handle commands & standard menu buttons
+	// 2. Normalize top-level commands so /start, /admin, /menu, /cancel ALWAYS preempt stuck states
 	msgText := msg.Text
-	if (msg.IsCommand() && msg.Command() == "start") || strings.HasPrefix(msg.Text, "/start") {
+	if msg.IsCommand() {
+		switch strings.ToLower(msg.Command()) {
+		case "start", "menu", "cancel":
+			msgText = "/start"
+		case "admin":
+			msgText = "/admin"
+		}
+	} else if strings.HasPrefix(strings.TrimSpace(msg.Text), "/start") {
 		msgText = "/start"
 	}
 
+	if msgText == "/start" || msgText == "/admin" {
+		b.session.Clear(chatID)
+	} else {
+		// 3. Handle state-based inputs unless user tapped a main menu navigation button
+		sess := b.session.Get(chatID)
+		if sess.State != StateNone {
+			if msg.Text != BtnBack && !isFreeTextInputState(sess.State) && b.isMenuNavigationText(msg.Text) {
+				b.session.Clear(chatID)
+			} else {
+				b.handleStateMessage(msg, u, sess, isAdmin)
+				return
+			}
+		}
+	}
+
+	// 4. Handle commands & standard menu buttons
 	switch msgText {
 	case "/start", BtnBack:
 		b.session.Clear(chatID)
@@ -1037,13 +1100,22 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 					}
 				}
 				text := fmt.Sprintf(MsgInsufficientBalance, FormatUserBalance(userBal, rate), FormatMoney(planPrice))
-				b.sendSimpleMessage(chatID, text)
+				b.clearReplyKeyboardIfGlass(chatID)
+				errReply := tgbotapi.NewMessage(chatID, text)
+				errReply.ParseMode = tgbotapi.ModeMarkdown
+				if b.getMenuMode() == "inline_glass" {
+					errReply.ReplyMarkup = InsufficientBalanceInlineKeyboard()
+				} else {
+					errReply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+				}
+				b.sendChattableWithMarkdownFallback(chatID, errReply)
 				return
 			}
 
-			msg := tgbotapi.NewMessage(chatID, FormatBackendError(err))
-			msg.ParseMode = tgbotapi.ModeMarkdown
-			b.api.Send(msg)
+			errMsg := tgbotapi.NewMessage(chatID, FormatBackendError(err))
+			errMsg.ParseMode = tgbotapi.ModeMarkdown
+			errMsg.ReplyMarkup = b.getEffectiveMainReplyMarkup(isAdmin)
+			b.sendChattableWithMarkdownFallback(chatID, errMsg)
 			return
 		}
 
@@ -1299,7 +1371,10 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 			adminText += fmt.Sprintf("\n• شماره سفارش: `%s`", order.OrderNo)
 		}
 
-		orderID := order.ID
+		var orderID int64
+		if order != nil {
+			orderID = order.ID
+		}
 		allAdminIDs := b.getAllAdminIDs()
 		for _, adminID := range allAdminIDs {
 			var sendErr error
@@ -2025,6 +2100,18 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		reply := tgbotapi.NewMessage(chatID, MsgAdminPanelWelcome)
 		reply.ReplyMarkup = AdminMenuKeyboard(b.isOwner(chatID))
 		b.api.Send(reply)
+
+	default:
+		log.Printf("Clearing unknown/stale state %q for chat %d", sess.State, chatID)
+		b.session.Clear(chatID)
+		reply := tgbotapi.NewMessage(chatID, "لطفاً یک گزینه از منو را انتخاب کنید:")
+		if b.getMenuMode() == "inline_glass" {
+			b.clearReplyKeyboardIfGlass(chatID)
+			reply.ReplyMarkup = b.getMainMenuInlineKeyboard(isAdmin)
+		} else {
+			reply.ReplyMarkup = b.getMainMenuKeyboard(isAdmin)
+		}
+		b.api.Send(reply)
 	}
 }
 
@@ -2181,15 +2268,12 @@ func (b *Bot) renderTagsMenu(chatID int64, messageID int) {
 		text := "🏷️ لطفاً دسته مورد نظر خود را انتخاب کنید:"
 		kb := TagsInlineKeyboard(tagItems)
 		if messageID > 0 {
-			editMsg := tgbotapi.NewEditMessageText(chatID, messageID, text)
-			editMsg.ParseMode = tgbotapi.ModeMarkdown
-			editMsg.ReplyMarkup = &kb
-			b.api.Send(editMsg)
+			b.editMessageTextWithCustomMarkup(chatID, messageID, text, tgbotapi.ModeMarkdown, kb)
 		} else {
 			msg := tgbotapi.NewMessage(chatID, text)
 			msg.ParseMode = tgbotapi.ModeMarkdown
 			msg.ReplyMarkup = kb
-			b.api.Send(msg)
+			b.sendChattableWithMarkdownFallback(chatID, msg)
 		}
 		return
 	}
@@ -2197,15 +2281,12 @@ func (b *Bot) renderTagsMenu(chatID int64, messageID int) {
 	text := MsgPlansList
 	kb := PlansInlineKeyboard(plans, "")
 	if messageID > 0 {
-		editMsg := tgbotapi.NewEditMessageText(chatID, messageID, text)
-		editMsg.ParseMode = tgbotapi.ModeMarkdown
-		editMsg.ReplyMarkup = &kb
-		b.api.Send(editMsg)
+		b.editMessageTextWithCustomMarkup(chatID, messageID, text, tgbotapi.ModeMarkdown, kb)
 	} else {
 		msg := tgbotapi.NewMessage(chatID, text)
 		msg.ParseMode = tgbotapi.ModeMarkdown
 		msg.ReplyMarkup = kb
-		b.api.Send(msg)
+		b.sendChattableWithMarkdownFallback(chatID, msg)
 	}
 }
 

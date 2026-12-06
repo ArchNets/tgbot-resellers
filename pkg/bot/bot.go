@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -33,7 +34,8 @@ type Bot struct {
 }
 
 func NewBot(cfg *config.Config, database *db.DB, client *backend.Client) (*Bot, error) {
-	api, err := tgbotapi.NewBotAPI(cfg.BotToken)
+	httpClient := &http.Client{Timeout: 75 * time.Second}
+	api, err := tgbotapi.NewBotAPIWithClient(cfg.BotToken, tgbotapi.APIEndpoint, httpClient)
 	if err != nil {
 		return nil, err
 	}

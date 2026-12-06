@@ -57,9 +57,45 @@ func (b *Bot) editMessageTextWithCustomMarkup(chatID int64, messageID int, text 
 			params["reply_markup"] = string(raw)
 		}
 	}
-	if _, err := b.api.MakeRequest("editMessageText", params); err != nil && parseMode != "" {
-		delete(params, "parse_mode")
-		_, _ = b.api.MakeRequest("editMessageText", params)
+	if _, err := b.api.MakeRequest("editMessageText", params); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
+			return
+		}
+		if parseMode != "" {
+			delete(params, "parse_mode")
+			if _, retryErr := b.api.MakeRequest("editMessageText", params); retryErr == nil {
+				return
+			}
+		}
+		// Fallback to sending a new message when the target message cannot be edited (e.g., photo caption or deleted/expired message)
+		sendParams := tgbotapi.Params{
+			"chat_id": strconv.FormatInt(chatID, 10),
+			"text":    text,
+		}
+		if parseMode != "" {
+			sendParams["parse_mode"] = parseMode
+		}
+		if rm, ok := params["reply_markup"]; ok {
+			sendParams["reply_markup"] = rm
+		}
+		if _, sendErr := b.api.MakeRequest("sendMessage", sendParams); sendErr != nil && parseMode != "" {
+			delete(sendParams, "parse_mode")
+			_, _ = b.api.MakeRequest("sendMessage", sendParams)
+		}
+	}
+}
+
+func InsufficientBalanceInlineKeyboard() TelegramInlineKeyboardMarkup {
+	return TelegramInlineKeyboardMarkup{
+		InlineKeyboard: [][]TelegramInlineKeyboardButton{
+			{
+				inlineBtnData("💰 افزایش موجودی", "cb_topup_balance", "success"),
+				inlineBtnData("🛒 دسته‌بندی پلان‌ها", "back_to_tags", "primary"),
+			},
+			{
+				inlineBtnData("🏠 منوی اصلی", "cb_main_menu", ""),
+			},
+		},
 	}
 }
 

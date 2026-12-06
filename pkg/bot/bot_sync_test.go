@@ -430,6 +430,18 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 	 t.Fatalf("expected IKEv2/L2TP/SSH row on SubscriptionDetailKeyboardWithProtocols, got %+v", protoKb.InlineKeyboard)
 	}
 
+	// Verify menu navigation detection & insufficient balance keyboard
+	if !bot.isMenuNavigationText(BtnBuyService) || !bot.isMenuNavigationText(BtnTopUpBalance) {
+	 t.Fatalf("expected menu buttons to be recognized for state preemption")
+	}
+	if bot.isMenuNavigationText("my-custom-sub-name") {
+	 t.Fatalf("did not expect arbitrary subscription name to be treated as menu navigation")
+	}
+	insKb := InsufficientBalanceInlineKeyboard()
+	if len(insKb.InlineKeyboard) < 2 || insKb.InlineKeyboard[0][0].CallbackData != "cb_topup_balance" {
+	 t.Fatalf("expected cb_topup_balance action in InsufficientBalanceInlineKeyboard, got %+v", insKb.InlineKeyboard)
+	}
+
 	subKb := SubscriptionDetailKeyboardWithActions(42, false, false, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")
 	if len(subKb.InlineKeyboard) == 0 || len(subKb.InlineKeyboard[0]) != 2 {
 		t.Fatalf("expected copy_text + url buttons on top row, got %+v", subKb.InlineKeyboard)
