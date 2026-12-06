@@ -210,7 +210,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		statusURL := b.getSubStatusPageURL(targetItem.Token)
 		text := BuildSubscriptionDetailTextWithBot(b, targetItem, subLink, getLang(cb.From))
 
-		kb := SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
+		kb := SubscriptionDetailKeyboardWithProtocols(targetItem.ID, ps, page, statusURL, subLink)
 		b.sendSubscriptionMessage(chatID, text, subLink, kb)
 		return
 	}
@@ -281,7 +281,7 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 						subLink := b.getSubscribeLink(item.Token)
 						statusURL := b.getSubStatusPageURL(item.Token)
 						text := "✅ *تمدید اشتراک با موفقیت انجام شد!*\n\n" + BuildSubscriptionDetailTextWithBot(b, &subs.List[i], subLink, getLang(cb.From))
-						kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
+						kb := SubscriptionDetailKeyboardWithProtocols(item.ID, ps, page, statusURL, subLink)
 						b.sendSubscriptionMessage(chatID, text, subLink, kb)
 						return
 					}
@@ -1088,17 +1088,42 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		return
 	}
 
-	if strings.HasPrefix(data, "dl_ovpn_") || strings.HasPrefix(data, "dl_wg_") {
+	if strings.HasPrefix(data, "cfg:") {
+		parts := strings.Split(data, ":") // cfg:<subID>:<nodeID>:<format>
+		if len(parts) < 4 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		subID, err1 := strconv.ParseInt(parts[1], 10, 64)
+		nodeID, err2 := strconv.ParseInt(parts[2], 10, 64)
+		fmtStr := parts[3]
+		if err1 != nil || err2 != nil || subID <= 0 || nodeID <= 0 {
+			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
+			return
+		}
+		b.answerCallback(cb.ID, "در حال دریافت فایل تنظیمات...", false)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		b.sendProfileDocument(ctx, chatID, subID, nodeID, fmtStr)
+		return
+	}
+
+	if strings.HasPrefix(data, "dl_ovpn_") || strings.HasPrefix(data, "dl_wg_") || strings.HasPrefix(data, "dl_ikev2_") || strings.HasPrefix(data, "dl_l2tp_") || strings.HasPrefix(data, "dl_ssh_") {
 		parts := strings.Split(data, "_")
 		if len(parts) < 3 {
 			b.answerCallback(cb.ID, "درخواست نامعتبر است.", true)
 			return
 		}
 
-		isOvpn := parts[1] == "ovpn"
-		format := "openvpn"
-		if !isOvpn {
+		protoKey := parts[1]
+		format := protoKey
+		switch protoKey {
+		case "ovpn":
+			format = "openvpn"
+		case "wg":
 			format = "wireguard"
+		case "ssh":
+			format = "ssh-txt"
 		}
 
 		subID, err := strconv.ParseInt(parts[2], 10, 64)
@@ -1126,6 +1151,14 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		defer cancel()
 
 		if nodeID > 0 {
+			if protoKey == "ikev2" || protoKey == "l2tp" {
+				b.answerCallback(cb.ID, "", false)
+				msg := tgbotapi.NewMessage(chatID, fmt.Sprintf("📥 *انتخاب فرمت %s:*", strings.ToUpper(protoKey)))
+				msg.ParseMode = tgbotapi.ModeMarkdown
+				msg.ReplyMarkup = NativeFormatPickerKeyboard(subID, nodeID, protoKey, page)
+				b.api.Send(msg)
+				return
+			}
 			b.answerCallback(cb.ID, "در حال دریافت فایل تنظیمات...", false)
 			b.sendProfileDocument(ctx, chatID, subID, nodeID, format)
 			return
@@ -1139,10 +1172,17 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 
 		ps := analyzeDownloadNodes(nodes)
 		var matching []backend.DownloadNode
-		if isOvpn {
+		switch protoKey {
+		case "ovpn":
 			matching = ps.OpenVPNNodes
-		} else {
+		case "wg":
 			matching = ps.WireGuardNodes
+		case "ikev2":
+			matching = ps.IKEv2Nodes
+		case "l2tp":
+			matching = ps.L2TPNodes
+		case "ssh":
+			matching = ps.SSHNodes
 		}
 
 		if len(matching) == 0 {
@@ -1151,6 +1191,14 @@ func (b *Bot) handleCallbackQuery(cb *tgbotapi.CallbackQuery) {
 		}
 
 		if len(matching) == 1 {
+			if protoKey == "ikev2" || protoKey == "l2tp" {
+				b.answerCallback(cb.ID, "", false)
+				msg := tgbotapi.NewMessage(chatID, fmt.Sprintf("📥 *انتخاب فرمت %s (%s):*", strings.ToUpper(protoKey), escapeMarkdown(matching[0].Name)))
+				msg.ParseMode = tgbotapi.ModeMarkdown
+				msg.ReplyMarkup = NativeFormatPickerKeyboard(subID, matching[0].NodeID, protoKey, page)
+				b.api.Send(msg)
+				return
+			}
 			b.answerCallback(cb.ID, "در حال دریافت فایل تنظیمات...", false)
 			b.sendProfileDocument(ctx, chatID, subID, matching[0].NodeID, format)
 			return
@@ -1760,6 +1808,12 @@ func (b *Bot) sendProfileDocument(ctx context.Context, chatID, subID, nodeID int
 		} else {
 			filename = "config.conf"
 		}
+	}
+
+	if format == "ssh-txt" || format == "l2tp-txt" {
+		msg := tgbotapi.NewMessage(chatID, fmt.Sprintf("```\n%s\n```", string(prof.Content)))
+		msg.ParseMode = tgbotapi.ModeMarkdown
+		b.sendChattableWithMarkdownFallback(chatID, msg)
 	}
 
 	doc := tgbotapi.NewDocument(chatID, tgbotapi.FileBytes{

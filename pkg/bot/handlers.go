@@ -1097,7 +1097,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 		statusURL := b.getSubStatusPageURL(targetItem.Token)
 		text := BuildSubscriptionDetailTextWithBot(b, targetItem, subLink, getLang(msg.From))
 
-		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithActions(targetItem.ID, ps.HasOpenVPN, ps.HasWireGuard, 1, statusURL, subLink))
+		b.sendSubscriptionMessage(chatID, text, subLink, SubscriptionDetailKeyboardWithProtocols(targetItem.ID, ps, 1, statusURL, subLink))
 
 	case StateAwaitingSubRename:
 		newName := strings.TrimSpace(msg.Text)
@@ -1147,7 +1147,7 @@ func (b *Bot) handleStateMessage(msg *tgbotapi.Message, u *db.User, sess *Sessio
 					subLink := b.getSubscribeLink(item.Token)
 					statusURL := b.getSubStatusPageURL(item.Token)
 					text := BuildSubscriptionDetailTextWithBot(b, &subs.List[i], subLink, getLang(msg.From))
-					kb := SubscriptionDetailKeyboardWithActions(item.ID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, subLink)
+					kb := SubscriptionDetailKeyboardWithProtocols(item.ID, ps, page, statusURL, subLink)
 					b.sendSubscriptionMessage(chatID, text, subLink, kb)
 					return
 				}

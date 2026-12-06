@@ -411,6 +411,25 @@ func TestBot_MenuLayoutAndTrialSync(t *testing.T) {
 	 t.Fatalf("expected ReplyKeyboardRemove when menu_mode=inline_glass, got %T", rmMarkup)
 	}
 
+	ps := analyzeDownloadNodes([]backend.DownloadNode{
+	 {NodeID: 1, Name: "DE IKEv2", Protocol: "ikev2"},
+	 {NodeID: 2, Name: "US L2TP", Protocol: "l2tp"},
+	 {NodeID: 3, Name: "IR SSH", Protocol: "ssh"},
+	})
+	if !ps.HasIKEv2 || !ps.HasL2TP || !ps.HasSSH {
+	 t.Fatalf("expected IKEv2, L2TP, and SSH support detected, got %+v", ps)
+	}
+	protoKb := SubscriptionDetailKeyboardWithProtocols(10, ps, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")
+	foundNativeRow := false
+	for _, r := range protoKb.InlineKeyboard {
+	 if len(r) == 3 && r[0].CallbackData == "dl_ikev2_10_1" && r[1].CallbackData == "dl_l2tp_10_1" && r[2].CallbackData == "dl_ssh_10_1" {
+	  foundNativeRow = true
+	 }
+	}
+	if !foundNativeRow {
+	 t.Fatalf("expected IKEv2/L2TP/SSH row on SubscriptionDetailKeyboardWithProtocols, got %+v", protoKb.InlineKeyboard)
+	}
+
 	subKb := SubscriptionDetailKeyboardWithActions(42, false, false, 1, "https://sub.example.com/sub/tok", "https://sub.example.com/api/subscribe?token=tok")
 	if len(subKb.InlineKeyboard) == 0 || len(subKb.InlineKeyboard[0]) != 2 {
 		t.Fatalf("expected copy_text + url buttons on top row, got %+v", subKb.InlineKeyboard)

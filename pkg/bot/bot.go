@@ -308,21 +308,36 @@ func (b *Bot) isSubscriptionEligibleForReminder(sub *backend.SubscriptionItem) b
 type ProtocolSupport struct {
 	HasOpenVPN     bool
 	HasWireGuard   bool
+	HasIKEv2       bool
+	HasL2TP        bool
+	HasSSH         bool
 	OpenVPNNodes   []backend.DownloadNode
 	WireGuardNodes []backend.DownloadNode
+	IKEv2Nodes     []backend.DownloadNode
+	L2TPNodes      []backend.DownloadNode
+	SSHNodes       []backend.DownloadNode
 }
 
 func analyzeDownloadNodes(nodes []backend.DownloadNode) ProtocolSupport {
 	var ps ProtocolSupport
 	for _, n := range nodes {
 		proto := strings.ToLower(strings.TrimSpace(n.Protocol))
-		var isOvpn, isWg bool
+		var isOvpn, isWg, isIkev2, isL2tp, isSsh bool
 
 		if strings.Contains(proto, "openvpn") || proto == "ovpn" || proto == "ov" {
 			isOvpn = true
 		}
 		if strings.Contains(proto, "wireguard") || strings.Contains(proto, "amnezia") || proto == "awg" || proto == "wg" {
 			isWg = true
+		}
+		if strings.Contains(proto, "ikev2") || proto == "ipsec" {
+			isIkev2 = true
+		}
+		if strings.Contains(proto, "l2tp") {
+			isL2tp = true
+		}
+		if proto == "ssh" || strings.HasPrefix(proto, "ssh-") {
+			isSsh = true
 		}
 
 		for _, f := range n.Formats {
@@ -333,6 +348,15 @@ func analyzeDownloadNodes(nodes []backend.DownloadNode) ProtocolSupport {
 			if strings.Contains(fl, "wireguard") || strings.Contains(fl, "amnezia") || fl == "awg" || fl == "wg" || fl == "conf" {
 				isWg = true
 			}
+			if strings.Contains(fl, "ikev2") || fl == "sswan" || fl == "ps1" {
+				isIkev2 = true
+			}
+			if strings.Contains(fl, "l2tp") {
+				isL2tp = true
+			}
+			if fl == "ssh" || fl == "ssh-txt" {
+				isSsh = true
+			}
 		}
 
 		if isOvpn {
@@ -342,6 +366,18 @@ func analyzeDownloadNodes(nodes []backend.DownloadNode) ProtocolSupport {
 		if isWg {
 			ps.HasWireGuard = true
 			ps.WireGuardNodes = append(ps.WireGuardNodes, n)
+		}
+		if isIkev2 {
+			ps.HasIKEv2 = true
+			ps.IKEv2Nodes = append(ps.IKEv2Nodes, n)
+		}
+		if isL2tp {
+			ps.HasL2TP = true
+			ps.L2TPNodes = append(ps.L2TPNodes, n)
+		}
+		if isSsh {
+			ps.HasSSH = true
+			ps.SSHNodes = append(ps.SSHNodes, n)
 		}
 	}
 	return ps

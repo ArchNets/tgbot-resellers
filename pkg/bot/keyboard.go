@@ -840,11 +840,46 @@ func SubscriptionActionConfirmKeyboard(actionPrefix string, subID int64, page in
 	}
 }
 
+func SubscriptionDetailKeyboardWithProtocols(subID int64, ps ProtocolSupport, page int, statusURL string, copySubLink ...string) *TelegramInlineKeyboardMarkup {
+	kb := SubscriptionDetailKeyboardWithActions(subID, ps.HasOpenVPN, ps.HasWireGuard, page, statusURL, copySubLink...)
+	backPage := page
+	if backPage < 1 {
+		backPage = 1
+	}
+
+	var nativeRow []TelegramInlineKeyboardButton
+	if ps.HasIKEv2 {
+		nativeRow = append(nativeRow, inlineBtnData("📥 IKEv2", fmt.Sprintf("dl_ikev2_%d_%d", subID, backPage), ""))
+	}
+	if ps.HasL2TP {
+		nativeRow = append(nativeRow, inlineBtnData("📥 L2TP", fmt.Sprintf("dl_l2tp_%d_%d", subID, backPage), ""))
+	}
+	if ps.HasSSH {
+		nativeRow = append(nativeRow, inlineBtnData("🔑 SSH", fmt.Sprintf("dl_ssh_%d_%d", subID, backPage), ""))
+	}
+	if len(nativeRow) > 0 && len(kb.InlineKeyboard) > 0 {
+		insertAt := len(kb.InlineKeyboard) - 1
+		updated := make([][]TelegramInlineKeyboardButton, 0, len(kb.InlineKeyboard)+1)
+		updated = append(updated, kb.InlineKeyboard[:insertAt]...)
+		updated = append(updated, nativeRow)
+		updated = append(updated, kb.InlineKeyboard[insertAt:]...)
+		kb.InlineKeyboard = updated
+	}
+	return kb
+}
+
 func NodePickerKeyboard(subID int64, protocol string, nodes []backend.DownloadNode, page int) tgbotapi.InlineKeyboardMarkup {
 	var rows [][]tgbotapi.InlineKeyboardButton
 	prefix := "dl_ovpn"
-	if protocol == "wireguard" {
+	switch protocol {
+	case "wireguard":
 		prefix = "dl_wg"
+	case "ikev2":
+		prefix = "dl_ikev2"
+	case "l2tp":
+		prefix = "dl_l2tp"
+	case "ssh", "ssh-txt":
+		prefix = "dl_ssh"
 	}
 	backPage := page
 	if backPage < 1 {
@@ -860,6 +895,36 @@ func NodePickerKeyboard(subID int64, protocol string, nodes []backend.DownloadNo
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(backBtn))
 
 	return tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func NativeFormatPickerKeyboard(subID, nodeID int64, protocol string, page int) TelegramInlineKeyboardMarkup {
+	if page < 1 {
+		page = 1
+	}
+	var rows [][]TelegramInlineKeyboardButton
+	switch protocol {
+	case "ikev2":
+		rows = append(rows,
+			[]TelegramInlineKeyboardButton{
+				inlineBtnData("🍎 iOS / macOS (.mobileconfig)", fmt.Sprintf("cfg:%d:%d:ikev2", subID, nodeID), "primary"),
+			},
+			[]TelegramInlineKeyboardButton{
+				inlineBtnData("🤖 Android strongSwan (.sswan)", fmt.Sprintf("cfg:%d:%d:sswan", subID, nodeID), ""),
+				inlineBtnData("🪟 Windows (.ps1)", fmt.Sprintf("cfg:%d:%d:ps1", subID, nodeID), ""),
+			},
+		)
+	case "l2tp":
+		rows = append(rows,
+			[]TelegramInlineKeyboardButton{
+				inlineBtnData("🍎 iOS / macOS (.mobileconfig)", fmt.Sprintf("cfg:%d:%d:l2tp", subID, nodeID), "primary"),
+				inlineBtnData("📝 اطلاعات متنی (.txt)", fmt.Sprintf("cfg:%d:%d:l2tp-txt", subID, nodeID), ""),
+			},
+		)
+	}
+	rows = append(rows, []TelegramInlineKeyboardButton{
+		inlineBtnData("🔙 بازگشت", fmt.Sprintf("sub_detail_%d_%d", subID, page), ""),
+	})
+	return TelegramInlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func FormatsInlineKeyboard(subID, nodeID int64, formats []string) tgbotapi.InlineKeyboardMarkup {
