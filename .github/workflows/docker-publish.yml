@@ -33,5 +33,6 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ebadidev/tgbot-resellers:${{ github.ref_name }}
